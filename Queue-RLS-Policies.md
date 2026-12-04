@@ -383,3 +383,90 @@ opposite of one.
 | `idx_hospital_admins_hospital` | `hospital_admins` | `(hospital_id)` | Hospital-scoped lookups |
 | `idx_hospitals_lat_lng` | `hospitals` | `(latitude, longitude)` WHERE both NOT NULL | Bounding-box spatial queries |
 | `vitals_audit_log_appointment_idx` | `vitals_audit_log` | `(appointment_id, recorded_at DESC)` | Vitals history lookups |
+
+---
+
+## Adherence, Readings & Sharing *(migration `20261129000001`, Nov 2026 — NOT YET APPLIED)*
+
+### `patient_readings`
+
+Four readers, named as four separate policies rather than one OR-chain, so revoking one later
+does not mean re-deriving the other three.
+
+| Policy | Cmd | Who |
+|---|---|---|
+| `readings readable by owner` | SELECT | `patient_id IN current_patient_ids()` — the patient and their caretaker |
+| `readings readable by caregiver` | SELECT | `patient_id IN my_caregiver_client_ids()` |
+| `readings readable by share` | SELECT | `patient_id IN shared_with_me('adherence_readings')` — the **middle** rung, so a peer who can see "6 of 7 days kept" cannot see a blood pressure |
+| `readings readable by treating hospital` | SELECT | staff of a hospital with an **active care plan** for this patient, or the doctor on a **live appointment** with them. Scoped to the clinical relationship, not the hospital at large: a 400-staff hospital must not have 400 people able to read the home blood sugars of everyone who ever booked |
+| `patient records own reading` | INSERT | `patient_id IN current_patient_ids()` |
+| `caregiver records client reading` | INSERT | `patient_id IN my_caregiver_recordable_ids()` — the `monitor_record` scope only |
+| `patient corrects own reading` | UPDATE | own, and `taken_on >= current_date - 7`. A mistyped reading has to be correctable or the graph it distorts is permanent; the window keeps it a correction rather than a rewrite of history |
+| `patient deletes own reading` | DELETE | same bounds |
+
+`patient_reading_stamp` (BEFORE INSERT, SECURITY DEFINER) sets `recorded_by` and `source`
+from the session. A caregiver's entry marked `patient` would misattribute a reading in
+somebody's medical record, so the client never supplies either.
+
+### `care_plan_task_logs` / `care_plans` — the caregiver's additions
+
+| Policy | Cmd | Who |
+|---|---|---|
+| `caregiver ticks client care plan task` | INSERT | `my_caregiver_recordable_ids()`, active plan, its own task, today or yesterday — the same bounds the patient's own policy uses |
+| `caregiver unticks client care plan task` | DELETE | same, `done_on >= current_date - 1` |
+| `care plans readable by caregiver` | SELECT | `my_caregiver_client_ids()` **or** `shared_with_me('full')`. `adherence` and `adherence_readings` deliberately cannot read the plan: a task titled "Metformin 500mg, morning" names the diagnosis |
+
+`care_plan_tasks` and `care_plan_task_logs` already have "readable with their plan" policies
+that defer to `care_plans`' own RLS, so the policy above reaches them without a second one.
+
+### `appointment_responses`
+
+| Policy | Cmd | Who |
+|---|---|---|
+| `appointment responses readable by patient` | SELECT | `appointment_id IN (SELECT id FROM appointments)` — `appointments`' own RLS applies, so staff see their hospital's and the patient sees their own |
+| `patient answers own appointment` | INSERT | own upcoming, non-terminal appointment only |
+
+`appointment_response_stamp` (BEFORE INSERT, SECURITY DEFINER) sets `responded_by` from the
+session; without it the column is a free-text claim about who answered.
+`stamp_attendance_intent` (AFTER INSERT) copies the latest answer onto the appointment.
+
+### `appointment_reminders`
+
+**RLS enabled, no policy, no grant.** Service-role sweep only, by omission — it is a delivery
+ledger, not patient-facing.
+
+### `care_progress_shares` / `care_progress_share_events`
+
+| Policy | Cmd | Who |
+|---|---|---|
+| `shares readable by both sides` | SELECT | the patient (via `current_patient_ids()`) **or** the recipient. The patient needs their list of who can see them; the recipient needs their list of invitations |
+| `share events readable by both sides` | SELECT | same |
+
+**No INSERT or UPDATE policy.** Every write goes through `/api/care-shares`, same trust model
+as dependent linking, because two of the rules are not row predicates: the six-character code
+lookup has to be rate-limited or the endpoint enumerates account names from a 31-character
+alphabet, and the recipient must never be able to widen their own scope.
+
+### `caregivers` / `caregiver_assignments`
+
+| Policy | Cmd | Who |
+|---|---|---|
+| `caregiver reads own record` | SELECT | `user_id` = caller |
+| `client reads their caregiver` | SELECT | the caregiver of any of the caller's `pending`/`active` assignments — a client has to be able to see the name, the stated qualification and whether anybody verified it, or the assignment is a row they cannot evaluate |
+| `assignments readable by both sides` | SELECT | the client, or the caregiver behind the row |
+
+Writes go through `/api/caregiver/*` for the same reason the shares do.
+
+### New SECURITY DEFINER functions
+
+Every one is `REVOKE ALL … FROM PUBLIC, anon` first. `due_appointment_reminders(int)` is
+additionally revoked from `authenticated` and granted to `service_role` alone, because it
+reads across every patient's appointments.
+
+| Function | Grant |
+|---|---|
+| `my_caregiver_client_ids()`, `my_caregiver_recordable_ids()`, `am_i_caregiver()` | `authenticated` (RLS policies evaluate as the caller, so they must be executable by it) |
+| `shared_with_me(text)` | `authenticated`. Applies `expires_at > now()` itself, so an expired share is refused even if no sweep has flipped its status |
+| `may_see_adherence(uuid)` | `authenticated` |
+| `shared_care_schedule(uuid)`, `shared_care_times(uuid)`, `shared_care_logs(uuid, date)` | `authenticated`. Gated on `may_see_adherence()`; return the schedule **without titles** |
+| `due_appointment_reminders(int)` | **`service_role` only** |

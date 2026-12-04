@@ -367,6 +367,151 @@ Creates a new clinic within a hospital. Optionally creates a clinic_admin accoun
 
 ## Walk-in Appointments
 
+### `GET /api/appointments/for-patient?q={identifier}`
+Finds the patient a member of staff is about to book for. Exact match only -- no prefix,
+partial or name search. (`?code=` is still accepted as the older parameter name.)
+
+| Field | Value |
+|---|---|
+| Auth | `requireRole(['hospital_admin', 'clinic_admin', 'front_desk', 'doctor'])` |
+| Returns | `{ found: boolean, knownHere?: boolean, matchedOn?: 'patient_code' \| 'patient_number' \| 'phone', patient?: { id, fullName, patientCode, patientNumber, phone } }` |
+
+**Three identifiers, one parameter.** A desk types whatever the patient offers and should
+not have to classify it first, so the route decides by shape:
+
+| Column | Shape | Where staff get it |
+|---|---|---|
+| `users.patient_code` | 6 chars, no dash, unambiguous alphabet (no I, L, O, 0, 1) -- `K7M2PQ` | The patient app labels this **"Patient ID"**, offers it to copy, and puts it in the queue-pass QR |
+| `users.patient_number` | `QUE-00123` | The hospital's own record number, off a file. The patient app calls it "Hospital record number" |
+| `users.phone` | `0803 123 4567` however written | The patient says it, or it is already on the folder |
+
+(The first build of this route matched `patient_number` only, so a desk typing the ID
+straight out of the patient's app was told no patient had it -- for every patient.)
+
+Shape rules: six or more characters that are all digits, spaces, dashes, brackets or a
+leading `+` is a phone number, and is **never** then retried as a code -- otherwise a run
+of digits could collide with somebody's record number. Anything else is tried as
+`patient_code` first (a six-character input is never tried as a record number), then as
+`patient_number`. `matchedOn` names which answered.
+
+Each identifier is tried in the forms people actually write it. A record number without
+its dash (`QUE00123`) finds `QUE-00123`. `users.phone` is free text with no normalisation
+on the way in, so a mobile number is tried as `08031234567`, `+2348031234567`,
+`2348031234567` and `8031234567`. All exact matches -- never a `LIKE` or a suffix search,
+which would let a partial number find somebody.
+
+**Rate limits are split, because the two identifier kinds are not equally safe to guess
+at.** A Patient ID is a six-character code from a 31-character alphabet that exists only
+inside Queue, so there is no list of plausible ones to work through: 60/hour. Nigerian
+mobile numbers are a small, dense, well-known space and somebody can type in a number they
+already have for a person they are curious about: **15/hour**. Keyed per hospital, or per
+account for a caller with no hospital link.
+
+Neither limit is the real protection. That is the disclosure rule: a patient with no prior
+appointment at the caller's hospital yields **a display name and nothing else** --
+`phone` null, email and date of birth never sent -- whichever identifier found them.
+
+Scoping, and why it differs from the walk-in lookup below: a Patient ID resolves
+platform-wide here, but a patient with no prior appointment at `caller.hospitalId`
+comes back as a **display name and nothing else** -- `phone` is null, and email and
+date of birth are never sent at all. `knownHere` says which of the two it gave, so the
+booking screen can explain the missing phone number rather than look broken.
+
+The walk-in lookup's prior-relationship rule is aimed at the *phone-number* probe: a
+staff member can type in a number they already have for somebody and learn something
+about them. A Patient ID exists for the opposite purpose -- the patient reads it out so
+somebody can act on their record -- and carries no meaning outside Queue, so there is no
+population of known codes to walk through. Phone lookup is **not** added here; it stays
+behind the prior-relationship rule.
+
+A code typed without its dash (`QUE00123`) is retried as `QUE-00123`. Both attempts are
+exact matches.
+
+---
+
+### `POST /api/appointments/for-patient`
+Books a future-dated appointment **for** a registered patient, linked to their account so
+it appears in their own app. Never checks anybody in. Rate limited: 120/hour.
+
+| Field | Value |
+|---|---|
+| Auth | `requireRole(['hospital_admin', 'clinic_admin', 'front_desk', 'doctor'])` |
+| Notifies | `notifyPatient(..., 'staff_booked', ...)`, titled by visit type |
+
+**The two sides book different things, and write different row shapes.**
+`appointments_booking_shape_check` (from `20260817000001`) permits only two shapes, and
+each path writes one of them:
+
+| Caller | `type` allowed | Row shape | `booking_mode` |
+|---|---|---|---|
+| `hospital_admin`, `clinic_admin`, `front_desk` | `in-person`, `virtual` | `hospital_id` set, `doctor_id`/`clinic_id` optional, `doctor_user_id` null | `staff` |
+| `doctor` | `virtual`, `home_visit` | `hospital_id` null, `doctor_id` null, `clinic_id` null, `doctor_user_id` = caller | `direct` |
+
+A hospital books a visit to the hospital. A doctor acting alone can arrange only the two
+things they can deliver themselves -- a video consultation, or a home visit they travel
+to. Seeing a patient inside a hospital clinic is the *hospital's* booking; a patient
+presenting to them there arrives through the clinic flow or a referral, both of which
+already exist. So the doctor's row is the same `direct` shape `createDirectAppointment`
+writes when a patient books that doctor's own practice, and takes the same two `type`
+values. A doctor sending `in-person`, a `doctorId` or a `clinicId` is refused rather than
+silently corrected; a hospital sending `home_visit` is refused too.
+
+`home_visit` requires `homeVisitAddress` (min 6 chars). It is not defaulted from the
+patient's profile: the doctor is the one travelling, and an address they have not seen is
+one they cannot agree to.
+
+Subscription status and the monthly cap are enforced on the **hospital path only**. A
+doctor's own consultation belongs to no hospital -- the row carries no `hospital_id` -- so
+there is no subscription it falls under, and charging it to whichever hospital the doctor
+happens to be linked to would make their private practice eat that hospital's allowance.
+A slot is likewise reserved only on the hospital path: `time_slots` rows key on a
+`doctors.id`, and a direct booking has `doctor_id` null by constraint.
+
+**Body:**
+```json
+{
+  "code": "QUE-00123",
+  "date": "YYYY-MM-DD",
+  "startTime": "HH:MM?",
+  "doctorId": "uuid?",
+  "clinicId": "uuid?",
+  "type": "in-person | virtual (hospital) · virtual | home_visit (doctor)",
+  "homeVisitAddress": "string (required for home_visit)",
+  "urgency": "routine | urgent?",
+  "reason": "string (REQUIRED, min 3 chars)",
+  "note": "string?"
+}
+```
+
+`code` may equally be a phone number; `q` is accepted as the clearer alias.
+
+**`reason` is required.** The patient reads it and needs to know whether to fast, bring a
+card or expect a needle, and the clinic needs it to know how long to allow. The apps offer
+a list to pick from (`HOSPITAL_REASONS` / `DOCTOR_REASONS` in
+`packages/shared/lib/bookForPatient.ts` -- two lists, since a doctor on a video call is not
+giving an injection), but the server enforces it so a client that forgets cannot create an
+unexplained booking. `note` is the optional half and is joined on as
+`"<reason> - <note>"`, kept in the one `reason` column so every screen already showing a
+reason shows the whole thing and a preset still prefix-matches for counting.
+
+Notes:
+
+- The patient is re-resolved from `code` server-side. A `patientId` in the body is not
+  accepted, so a caller who skipped the lookup cannot book against an arbitrary uuid.
+- A `doctor` caller is always booked against their own `caller.doctorId`; naming any other
+  doctor is `403`.
+- `urgency: 'emergency'` is refused. An emergency is somebody arriving now, which is the
+  walk-in desk's job and carries a check-in and a queue number.
+- `availability_status` is deliberately **not** checked (unlike the walk-in route): whether
+  a doctor is on a break today says nothing about a date three weeks out.
+- If a real `time_slots` row is open that day it is reserved through the ordinary insert, so
+  `trg_reserve_appointment_slot` fires as for any booking. Otherwise the day is booked with
+  a placeholder time and `slotReserved: false` comes back, which the UI states.
+- The duplicate-booking trigger's message is passed through verbatim; it names the clashing
+  reference and date.
+
+---
+
 ### `GET /api/appointments/walkin?patientNumber={ref}` or `?phone={phone}`
 Looks up a registered patient by patient number or phone number for the walk-in intake form.
 
@@ -544,6 +689,31 @@ raw storage path — the bucket is never read directly by a client.
 | POST Body | `multipart/form-data`: `file` (PDF/JPEG/PNG/WEBP, max 10MB), `title` (string) |
 | Returns | GET: `{ documents: [{ id, title, uploadedAt, url }] }`. POST: `{ document: { id, title, uploaded_at, url } }`. DELETE: `{ success: true }` |
 
+### `GET /api/public/areas` · `GET /api/public/areas?state={state}`
+The places that actually have hospitals on Queue, for the search filters. Unauthenticated.
+
+| Field | Value |
+|---|---|
+| Returns (no param) | `{ states: { name, count }[], hasLga: boolean }` |
+| Returns (with `state`) | `{ state, cities: { name, count }[], lgas: { name, count }[], hasLga }` |
+
+Derived from registered hospitals rather than from a list of Nigeria's 36 states and 774
+LGAs, so **every option returns at least one result**. A patient who picks "Zamfara" and
+gets an empty list learns nothing about whether Queue covers Zamfara or whether the app is
+broken; each option carries its count so the UI can say how many.
+
+`city` and `state` are free text on `hospitals`, filled in by whoever registered each one,
+so the same place arrives spelled several ways. Grouping is on a trimmed, lower-cased key
+and the label returned is the **commonest** spelling, not the first seen.
+
+`lgas` is `[]` until `hospitals.lga` exists and is populated (migration
+`20261202000001`, not applied). The route probes for the column and falls back to a select
+without it, so it works either side of that migration; `hasLga` says which. The client
+renders the LGA row only when the array is non-empty, so no filter is ever offered with
+nothing behind it.
+
+---
+
 ### `GET /api/public/doctors/search`
 Unauthenticated directory of **every registered, active doctor** — not just ones who opted
 into direct (no-hospital) bookings (changed `20260821`: source of truth is now `doctors`,
@@ -574,6 +744,49 @@ qualification documents as signed URLs.
 | Auth | None |
 | Returns | `{ doctor: IndependentDoctorProfile }` (adds `documents: [{ id, title, url }]` and `hospitals` to the search shape) or 404 |
 
+### `GET|POST /api/appointments/{id}/cancel`
+A patient cancelling their own booking, and the refund decision that goes with it.
+
+`GET` is a dry run: it answers "what would cancelling cost me right now?" so the app can
+tell the patient before they confirm rather than after. `POST` cancels and, if a refund is
+due, sends it.
+
+Exists because the decision is about money. Cancelling used to be a direct client write
+(`cancelAppointment()` in `packages/shared/lib/api.ts`) in which the **app** computed
+`refund_pct` from the phone's clock — 100% with more than a day's notice, 50% otherwise —
+and wrote the number into the row. Harmless while nothing read `refund_pct` and no money
+ever moved; untenable once a refund reverses a real charge, since the number was being
+chosen by the device asking for it. The window is now measured server-side from the
+appointment's own `appointment_date`/`start_time`.
+
+The policy lives in `web/src/lib/refund-policy.ts` (pure, tested in
+`refund-policy.test.ts`) and is applied by `web/src/lib/refunds.ts`:
+
+- **not approved** (rejected, or expired undecided) → refunded in full, whatever the date
+- **patient cancelled ≥ 24h before** → refunded in full
+- **patient cancelled < 24h before**, or a no-show → **no refund**; the slot was held and
+  could not be refilled. A no-show instead keeps its 48-hour free-rebooking window, which
+  `mark_no_show` grants and which is a credit, not a refund
+- **hospital cancelled a booking it had already approved** → refunded in full. An
+  inference from the two stated rules rather than one of them: the patient did nothing
+  wrong, so the 24-hour window (a rule about the patient changing their mind) must not
+  apply to the hospital's decision
+
+Refunds reverse along the rail that paid: Paystack `POST /refund` for card, bank transfer
+and USSD, which takes 5–10 working days to land; a wallet-funded booking has no card
+behind it and is credited back to the wallet instantly. `executeRefund()` claims the
+`payments` row with a guarded `success → refunded` update **before** calling the
+processor, so two concurrent cancellations cannot both send money, and puts it back to
+`success` if the processor refuses — the money stays owed and the next attempt finds it.
+
+| Field | Value |
+|---|---|
+| Auth | Patient session (`getServerUser`). The booking's own patient, or their active caretaker via `dependent_links` — the same rule `payments/initialize` uses for who may pay. Whoever may pay may cancel |
+| Body | `POST`: `{ reason? }` |
+| Returns | `GET`: `{ cancellable, status, refundPct, reason, hoursNotice, windowHours }` · `POST`: `{ success, refund, refunded, hoursNotice, windowHours }` |
+| Guards | `status` must be `pending` or `confirmed`, enforced in the `UPDATE` itself rather than by the read before it — which is what makes a double tap refund once |
+| CORS | Yes (called cross-origin by the patient app) |
+
 ### `PATCH /api/appointments/direct/{id}`
 Doctor-side review actions on their own direct bookings — approve/reject/start/complete/
 cancel. Cannot reuse `PATCH /api/appointments/[id]`: that route gates every action on
@@ -599,6 +812,16 @@ Both gained CORS support in `20260821` (audit alongside the other doctor-consult
 above) — the doctors/mobile apps call these cross-origin to start/end a video call, which
 silently failed in the browser before either route had `OPTIONS`/`AUTH_CORS_HEADERS`.
 
+
+**Query params:** `q`, `specialtyId`, `visitType` (`virtual` | `home_visit`), and since
+2026-12-02 `state` and `city`.
+
+`state`/`city` match if **any** of the doctor's hospitals is there -- a doctor practising in
+both Lagos and Ogun appears under either, not neither -- and are compared on a trimmed,
+lower-cased value because both columns are free text. The hospital join now also returns
+`city`, `state`, `latitude` and `longitude` per hospital, so the client can sort by
+distance and filter by LGA: a doctor has no position of their own, theirs is wherever they
+practise, and their distance is the nearest of those hospitals.
 ---
 
 ## Dashboard Data
@@ -767,3 +990,41 @@ Common status codes:
 | 403 | Authenticated but wrong role, or plan limit reached |
 | 404 | Resource not found |
 | 500 | Unexpected server error |
+
+---
+
+## Care progress sharing & caregivers *(Nov 2026)*
+
+Patient-authed (`getServerUser`), not `requireRole` — both parties are patients and no staff
+role is involved. All five routes are called cross-origin by the Expo apps, so each exports
+`OPTIONS` and sets `AUTH_CORS_HEADERS`: a preflight that comes back without them fails the
+real request before it is sent, and the app sees a bare "Failed to fetch" with no status and
+no server log.
+
+| Route | Method | Notes |
+|---|---|---|
+| `/api/care-shares` | GET | Every share the caller is on, either direction, with `otherName` / `otherCode` / `incoming` so one list shape serves both sides. A share past its `expires_at` is reported as `expired` even if the column still says `active`, so the list cannot disagree with `shared_with_me()`, which is the actual access decision |
+| `/api/care-shares` | POST | `{ code, scope, relation?, days?, note? }`. Resolves `users.patient_code`, rate-limited 10/hour, capped at `MAX_ACTIVE_SHARES` (10) live shares — past that somebody has stopped choosing recipients and started publishing. Creates `pending` and notifies the recipient in-app |
+| `/api/care-shares/lookup` | GET | `?code=XXXXXX` → `{ id, name, code }` and nothing else. Exists separately from POST so the patient confirms **whose** account it is before sharing a health record with a mistyped code. Rate-limited 30/hour |
+| `/api/care-shares/[id]` | PATCH | `{ action: accept \| decline \| revoke \| scope \| renew, scope?, days? }`. One route for every state change, because each has to answer "which side is the caller" first and five routes means five chances to answer differently. The matrix is `lib/care-shares`' `mayAct`, testable without a request. Returns **404, not 403**, to an uninvolved caller: confirming the share id exists is itself a disclosure |
+| `/api/caregiver/register` | GET, POST | `{ kind?, qualification? }` → a `caregiver_code`. POST on an existing row returns it (and reactivates), because the app calls this on first entry into caregiver mode and a 409 there is an error screen for somebody already registered. **Leaves `verification` at `unverified`** — nothing here checks a licence, and the client-facing screens say so |
+| `/api/caregiver/clients` | GET | `?as=client` flips the direction: my clients as a caregiver, or my caregivers as a patient. One route, because it is one relationship read from two ends. Carries `caregiverVerification` and `caregiverQualification` through so the client's screen can say "not verified by Queue" rather than presenting an unchecked stranger as vetted |
+| `/api/caregiver/clients` | POST | `{ code, as, scope?, relationship?, note? }`. `as` is **checked against who the caller actually is** — claiming to be a caregiver does not make you one. A caregiver inviting themselves gets `monitor` whatever they asked for; only the client can grant `monitor_record`, which writes into a medical record. Rate-limited 20/hour, capped at 20 clients |
+| `/api/caregiver/clients/[id]` | PATCH | `{ action: accept \| decline \| end \| scope, scope? }`. The **invited** side accepts; either side ends; only the client sets the scope — `lib/caregiver-assignments`' `mayActOnAssignment`. 404 to an uninvolved caller, for the same reason as above |
+
+## Appointment reminders *(Nov 2026)*
+
+| Route | Method | Notes |
+|---|---|---|
+| `/api/cron/appointment-reminders` | GET, POST | `Authorization: Bearer $CRON_SECRET`, **fails closed when unset**. Hourly. Calls `due_appointment_reminders()`, delivers via `notifyPatient` (which fans out to an active caretaker **and** any active caregiver), then writes the `appointment_reminders` ledger row **after** the attempt, so a crash retries rather than recording a send that never happened. `critical: true` on `day_of` only — SMS fallback matters most on the morning of, and over a third of Nigerian mobile subscribers are still on 2G where a data push may never land. Also expires stale `care_progress_shares` on the same tick, as housekeeping: `shared_with_me()` already refuses them, so access is correct even if this never runs |
+
+Before this existed the app sent **no appointment reminder at all**: a booking made three
+weeks out was confirmed once and never mentioned again until the patient either turned up or
+did not. The cadence is two days before, the day before, and the morning of; a booking made
+inside that window simply gets the ones that are left rather than a burst of catch-up
+messages.
+
+The patient's answer is written straight to `appointment_responses` by the app, not through a
+route: the RLS policy already expresses the whole rule (the caller's own upcoming,
+non-terminal appointment) and triggers stamp the responder and denormalise the latest answer
+onto the appointment, so there is nothing left for a server route to decide.

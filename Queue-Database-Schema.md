@@ -106,7 +106,7 @@ Core booking record — one row per appointment.
 | `start_time` | time | no | |
 | `type` | text | no | `in-person`, `virtual`, or `home_visit` (direct bookings only, since `20260817000001`) |
 | `status` | text | no | See status values below |
-| `booking_mode` | text | yes | `doctor`, `hospital`, `walkin`, `referral`, `direct` (direct-to-doctor booking, since `20260817000001`) |
+| `booking_mode` | text | yes | `doctor`, `hospital`, `walkin`, `referral`, `direct` (direct-to-doctor booking, since `20260817000001`), `staff_follow_up` (the doctor's follow-up button), `staff` (hospital or doctor booking a date for a patient by Patient ID, via `POST /api/appointments/for-patient`) |
 | `home_visit_address` | text | yes | Patient-provided address for a `type = 'home_visit'` direct booking. Since `20260817000001` |
 | `approval_status` | text | yes | `pending_review`, `approved`, `auto_approved`, `rejected` |
 | `urgency` | text | yes | `routine` or `emergency` |
@@ -567,6 +567,183 @@ One row per tick.
 Unique on `(task_id, done_on, slot)`. Was `(task_id, done_on)`, which made the second
 and later doses of a multi-occurrence task untickable.
 
+`reading_id` (uuid, nullable, FK → `patient_readings`, added Nov 2026) links a tick to the
+number entered with it, so consistency and values come from one event rather than two rows
+nobody joined. Null for a plain tick.
+
+`care_plan_tasks.measure` (text, nullable, added Nov 2026) turns a task from "tick it" into
+"tick it and tell me the number": `bp`, `blood_sugar`, `weight`, `temperature`, `pulse`,
+`spo2`, or null for a plain tick.
+
+---
+
+## Adherence, Readings & Sharing *(added Nov 2026, migration `20261129000001`)*
+
+### `patient_readings`
+
+Measurements the patient takes **at home**, or their caregiver takes for them. Distinct from
+`vitals_audit_log`, which is one appointment's clinician-taken, immutable set — these are the
+patient's own series, correctable by them for 7 days, and are what the adherence graph, the
+care-progress share and the doctor's "between visits" panel read.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `patient_id` | uuid | no | FK → users (CASCADE) |
+| `kind` | text | no | `bp`, `blood_sugar`, `weight`, `temperature`, `pulse`, `spo2` |
+| `value` | numeric(6,2) | no | Systolic for `bp`; the single figure otherwise |
+| `value2` | numeric(6,2) | yes | Diastolic. Required for `bp`, must be null for every other kind |
+| `unit` | text | no | `mmHg`, `mg/dL`, `mmol/L`, `kg`, `degC`, `bpm`, `%`. Carried on the row, not inferred — a sugar in mmol/L read back as mg/dL is a clinical error, not a display bug |
+| `taken_at` | timestamptz | no | Default `now()` |
+| `taken_on` | date | no | The patient's **local** calendar day, supplied by the client, so an 11pm reading is not moved into tomorrow |
+| `note` | text | yes | ≤ 500 chars |
+| `task_id` | uuid | yes | FK → care_plan_tasks (SET NULL). The occurrence this answers, where it came from one |
+| `recorded_by` | uuid | yes | FK → users. Stamped by trigger from the session, never client-supplied |
+| `source` | text | no | `patient`, `caregiver`, `clinician`. Stamped by the same trigger |
+
+**Constraints:** `patient_readings_in_range` (per-kind bounds — a typo guard, not a clinical
+range: a transposed `1620/80` makes every other point on a graph unreadable);
+`patient_readings_unit_matches_kind`; `patient_readings_not_future`.
+**Indexes:** `(patient_id, kind, taken_on DESC)`, partial on `task_id`.
+**Realtime:** in `supabase_realtime`, so a caregiver sees a reading land.
+
+### `appointment_responses`
+
+The patient answering an appointment reminder. A table rather than a column, because the
+answer changes — somebody confirms two days out and asks to move it the next morning, and the
+front desk needs to see that it changed, not only what it changed to.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `appointment_id` | uuid | no | FK → appointments (CASCADE) |
+| `responded_by` | uuid | yes | FK → users. Stamped by trigger |
+| `intent` | text | no | `attending`, `reschedule`, `not_attending` |
+| `reason` | text | yes | ≤ 500 chars. **Optional on purpose** — a mandatory reason produces a field full of "." |
+| `created_at` | timestamptz | no | |
+
+`appointments.attendance_intent` and `attendance_intent_at` are denormalised from this by the
+`stamp_attendance_intent` trigger, so the day list can show it without a per-row subquery.
+**Null means "has not answered", which is NOT "not coming"** and must never be rendered as it.
+
+### `appointment_reminders`
+
+The delivery ledger that makes the reminder sweep idempotent. `UNIQUE (appointment_id, kind)`
+is the entire mechanism: a sweep that runs twice, or two overlapping sweeps, cannot send the
+same reminder twice because the second insert loses.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `appointment_id` | uuid | no | FK → appointments (CASCADE) |
+| `kind` | text | no | `t_minus_2`, `t_minus_1`, `day_of` |
+| `sent_at` | timestamptz | no | Written **after** delivery is attempted, so a failure retries |
+| `sent_via` | text[] | no | |
+| `notification_id` | uuid | yes | FK → notifications (SET NULL) |
+
+**RLS: on, with no client policy and no grant** — service-role sweep only, by omission.
+
+### `care_progress_shares`
+
+One patient's consent to show their adherence to one named person, resolved by the
+recipient's `users.patient_code`. Created `pending`; nothing is readable until the recipient
+accepts; either side can end it; it expires on its own.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `patient_id` | uuid | no | FK → users (CASCADE) |
+| `recipient_id` | uuid | no | FK → users (CASCADE) |
+| `scope` | text | no | `adherence` (percentage and streak only) · `adherence_readings` (adds the numbers) · `full` (adds the plan, whose task titles name the drug and therefore the condition). Default `adherence` |
+| `status` | text | no | `pending`, `active`, `declined`, `revoked`, `expired` |
+| `relation` | text | yes | `doctor`, `caregiver`, `patient`, `family`, `other`. A label for the patient's own list, **not** a permission |
+| `invited_at` / `accepted_at` / `ended_at` / `ended_by` | | | |
+| `expires_at` | timestamptz | no | Default `now() + 90 days`. A share that runs until revoked is one nobody remembers to revoke |
+| `note` | text | yes | ≤ 300 chars |
+
+**Index:** `care_progress_shares_one_live` — unique on `(patient_id, recipient_id)` where
+status is `pending`/`active`, so two rows with different scopes cannot both be live.
+**No INSERT/UPDATE policy:** every write goes through `/api/care-shares`, because two rules
+are not row predicates — the code lookup must be rate-limited or the endpoint enumerates
+account names, and a recipient must never be able to widen their own scope.
+
+### `care_progress_share_events`
+
+Every state change, written by the `log_care_progress_share_event` trigger and surviving the
+share's deletion. Consent that cannot be audited afterwards is indistinguishable from no
+consent, and this is health data leaving the patient's own record.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `share_id` | uuid | yes | FK → care_progress_shares (SET NULL) |
+| `patient_id` / `recipient_id` / `actor_id` | uuid | yes | Kept flat, not FK-joined, so the row outlives the share |
+| `event` | text | no | `invited`, `accepted`, `declined`, `revoked`, `expired`, `scope_changed` |
+| `scope` | text | yes | |
+| `at` | timestamptz | no | |
+
+### `caregivers`
+
+**A new kind of account**, modelled as a membership table the way `doctors` and
+`hospital_admins` are — `users` has no `role` column, and adding one would put a second
+competing answer to "what is this account" in the schema. Having a row here *is* being a
+caregiver, and it grants nothing on its own.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `user_id` | uuid | no | FK → users, **unique** (CASCADE) |
+| `caregiver_code` | text | no | Unique, auto-generated by `generate_caregiver_code()`. Same 6-char unambiguous alphabet as `doctor_code` and `patient_code`, kept as its own column for the same reason those two are separate |
+| `kind` | text | no | `professional`, `family` |
+| `qualification` | text | yes | ≤ 160 chars. **Self-asserted and unchecked** |
+| `verification` | text | no | `unverified` (the only value this build produces), `pending`, `verified`, `rejected`. Nothing here verifies a licence; the column exists so a screen can say "unverified" honestly rather than implying a check that never happened |
+| `is_active` | boolean | no | Default true |
+
+### `caregiver_assignments`
+
+One caregiver to one client. Either side may propose it; the **other** side accepts.
+
+| Column | Type | Nullable | Notes |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `caregiver_id` | uuid | no | FK → caregivers (CASCADE) |
+| `client_id` | uuid | no | FK → users (CASCADE) |
+| `status` | text | no | `pending`, `active`, `declined`, `ended` |
+| `scope` | text | no | `monitor` (see the plan, ticks, readings, appointments) · `monitor_record` (also tick and enter readings on the client's behalf). **Only the client may set this** |
+| `invited_by` | text | no | `caregiver` or `client`. Part of the permission model, not just history: the side that invited cannot accept its own invitation |
+| `relationship` / `note` | text | yes | |
+| `invited_at` / `accepted_at` / `ended_at` / `ended_by` | | | |
+
+**Index:** `caregiver_assignments_one_live` — unique on `(caregiver_id, client_id)` where
+status is `pending`/`active`.
+
+### Why caregiver reach is NOT `current_patient_ids()`
+
+That function grants the standing to **book, pay for and cancel** appointments as the other
+person. Right for a parent and their child; wrong for a home-care worker with eight unrelated
+clients. So caregiver access is its own set of functions, granted table by table, and is
+read-only unless the assignment says `monitor_record`:
+
+| Function | Returns | Granted to |
+|---|---|---|
+| `my_caregiver_client_ids()` | clients of an active assignment | `authenticated` |
+| `my_caregiver_recordable_ids()` | the `monitor_record` subset | `authenticated` |
+| `am_i_caregiver()` | boolean, for the app's mode switch | `authenticated` |
+| `shared_with_me(p_min_scope)` | patients who shared at or above a scope. Enforces `expires_at` itself, so the expiry holds even if no sweep runs | `authenticated` |
+| `may_see_adherence(p_patient_id)` | self/caretaker, caregiver, share recipient, staff of a hospital with an active plan for them, or the doctor on a live appointment | `authenticated` |
+| `shared_care_schedule(p_patient_id)` | the schedule **with titles stripped** — cadence, count, window, measure kind | `authenticated` |
+| `shared_care_times(p_patient_id)` | chosen weekday / day-of-month / clock time | `authenticated` |
+| `shared_care_logs(p_patient_id, p_since)` | ticks as `(task, day, slot)` | `authenticated` |
+| `due_appointment_reminders(p_limit)` | reminders due now | **`service_role` only** |
+
+The three `shared_care_*` functions exist because consistency is *derived from the plan*, and
+the narrowest share deliberately does not grant the plan. Rather than widen that policy they
+hand back the skeleton without titles: `"Metformin 500mg, morning"` becomes
+`('daily', 1, no end date)`. The arithmetic stays in `packages/shared/lib/carePlanAdherence.ts`
+for every caller, so a figure quoted over a share matches the one the patient sees.
+
+---
+
 ---
 
 ## Billing & Payments
@@ -874,4 +1051,6 @@ Batch hospital payouts.
 | `20261121000008` | `appointments.consultation_fee` — what a booking was quoted at, stamped at creation and never revised. Doctors' fees live on the doctor and change whenever they like, so any screen showing "the fee" against a past appointment was showing today's price for an agreement made at a different one. Not backfilled: today's fee is not evidence of what a past booking cost, and writing it in would manufacture a price history that never happened |
 | `20261121000009` | `hospitals.allow_self_check_in` (default **false**) + `app_config.self_check_in_radius_m` (500). Lets a hospital opt into patients joining the queue from their own phone on arrival, via `POST /api/appointments/[id]/self-check-in`, which re-checks the opt-in, that the booking is the caller's own and for today, and that the phone is actually at the hospital. Default false because self check-in bypasses the desk, which is also where identity and payment are handled |
 | `20261122000001` | **Three follow-ups found by checking the applied result against real data.** (1) `20261121000003`'s arrival window was inert: `time_slots` is EMPTY in production and not one appointment has a `slot_id`, because the booking grid is generated client-side and never writes a slot row — so `set_appointment_end_time` now falls back to `start_time + app_config.booking_window_minutes` (60), which is the granularity the booking screen actually offered, and backfills the existing rows. (2) `appointments.consultation_fee` is stamped by a trigger rather than sent by the client: a direct booking is inserted by the PATIENT's own session, so a client-supplied fee would be the person paying it choosing the price. Same reasoning as `fn_set_appointment_patient_id`. (3) `prescriptions`/`test_orders`/`lab_results` gain policies for DIRECT bookings — `20261121000005`'s doctor policies key on `doctor_id IN current_doctor_ids()`, which is NULL on a hospital-less appointment (it identifies its doctor by `doctor_user_id`), so an independent doctor could open the consultation plan and silently fail to prescribe anything |
-
+| `20261124000001` | **Approvals nobody ever decided are closed out as `expired`.** A booking needing approval carried `approval_status = 'pending_approval'` until a human decided; nothing closed it out when the booking died some other way. `process_missed_appointments()` moves `status` to `no_show` and a patient cancelling moves it to `cancelled`, and neither touched `approval_status`. The hospital's "To approve" figure counts that column alone, so it kept reporting work that could not be done — 10 bookings here, the oldest from August, every one already cancelled or missed. Staff who tried were told the booking was no longer awaiting approval, and the figure did not move. Now: a `BEFORE UPDATE OF status` trigger (`expire_approval_on_close`) closes an undecided approval whenever the booking reaches `cancelled`/`no_show`/`completed`, from ANY writer; `expire_stale_approvals()` (cron 03:05, just behind the missed-appointment sweep, EXECUTE revoked from `public`/`anon`/`authenticated`) also closes one whose date has simply gone by; and the 10 existing rows were backfilled. `expired` is deliberately not `rejected`, which is a decision a hospital made and a patient was told about |
+| `20261201000001` | **A patient may hold several live bookings, capped at 5.** `check_duplicate_active_booking()` (from `20260801000001`) allowed exactly one live non-emergency booking per patient per hospital -- per clinic at a `clinic_model = 'multi'` hospital -- on **any** date. Replaced by two separate guards, because it was conflating two different problems. (1) **Duplicate**: same patient, same hospital, same clinic, same date is refused. `IS NOT DISTINCT FROM` on `clinic_id` and `hospital_id`, since plain `=` is NULL on a clinic-less or hospital-less row and two such bookings would never have matched each other. (2) **Volume**: at most 5 live non-emergency bookings per patient across every hospital, counting only `appointment_date >= CURRENT_DATE` so a stale row awaiting the `process_missed_appointments` sweep cannot consume somebody's allowance. What the old rule blocked that it should not have: a course of treatment booked while this week's visit is still open; the doctor's follow-up button, since `POST /api/appointments/[id]/follow-up` inserts the next visit while the source appointment is still `in_progress`, so the trigger rejected it and the doctor got a raw Postgres exception at the end of a consult; and a second department or a second hospital entirely. Emergency bookings are exempt from both guards and keep the three-minute resubmit guard from `20260923000001`; unregistered walk-ins (`patient_id` null) are exempt from both. Adds the `SET search_path = public` the original lacked, and a partial index on `(patient_id, appointment_date)` for the volume count. **Not applied** -- written, typechecked and documented, awaiting approval (one database, and it is production) |
+| `20261129000001` | **Care adherence becomes a monitored record, plus a caregiver account type.** Seven tables: `patient_readings` (BP, sugar, weight, temperature, pulse, SpO2 taken at home — the app had nowhere to put a number the patient measured themselves, which is why a plan could say "check your BP daily" and produce only tick boxes); `appointment_responses` + `appointments.attendance_intent` (the patient answering a reminder with coming / move it / not coming, reason optional); `appointment_reminders` (the ledger whose `UNIQUE (appointment_id, kind)` makes the reminder sweep idempotent — before this the app sent **no** appointment reminder at all); `care_progress_shares` + `care_progress_share_events` (scoped, accepted, revocable, expiring consent to show adherence to a named person, resolved by `patient_code`); `caregivers` + `caregiver_assignments` (a professional with several unrelated clients, as a membership table beside `doctors` and `hospital_admins`, since `users` has no `role` column). Also `care_plan_tasks.measure` (a task that asks for a number, not just a tick) and `care_plan_task_logs.reading_id` (the tick and the number as one event). **Caregiver reach is deliberately NOT `current_patient_ids()`** — that grants booking, paying and cancelling as the other person, which is right for a parent and a child and wrong for a home-care worker with eight clients; it gets `my_caregiver_client_ids()` / `my_caregiver_recordable_ids()` and per-table policies instead. The three `shared_care_*` SECURITY DEFINER functions return the schedule with task titles stripped, because adherence is derived from the plan and the narrowest share must not disclose that a task is called "Metformin 500mg". `due_appointment_reminders()` is `service_role` only. **Not applied** — written, typechecked and documented, awaiting approval (one database, and it is production) |
