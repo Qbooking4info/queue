@@ -11,12 +11,49 @@ import {
 } from '@queue/shared/components/q'
 import type { AppointmentWithRelations } from '@queue/shared/lib/api'
 
-type Mode = 'video' | 'audio' | 'chat'
+type Mode = 'video' | 'chat' | 'home_visit'
 
-const MODES: { key: Mode; title: string; body: string; icon: 'videocam-outline' | 'call-outline' | 'chatbubble-outline' }[] = [
-  { key: 'video', title: 'Video visit', body: 'Face to face on your phone. Best for anything a doctor should see.', icon: 'videocam-outline' },
-  { key: 'audio', title: 'Audio visit', body: 'Uses less data, and no camera.', icon: 'call-outline' },
-  { key: 'chat', title: 'Chat consult', body: 'Message a doctor you have seen before about results or medicines.', icon: 'chatbubble-outline' },
+/**
+ * Three ways to be seen without going to a hospital.
+ *
+ * "Audio visit" is gone as a separate choice. It was never a different kind of
+ * appointment -- the same booking, the same fee, the same `type = 'virtual'`
+ * row -- only a camera left off, which is a decision made in the call and not
+ * at booking time. Offering it as a third option asked the patient to commit to
+ * something they cannot know yet ("will the line be good enough?") and split
+ * one consultation into two names.
+ *
+ * Home visit is NOT virtual, and is here because this is where people come
+ * looking for it: the screen answers "I cannot get to a hospital", and a doctor
+ * coming to you is the other answer to that. It was already fully built -- the
+ * doctor search has a "Does home visits" filter and the booking screen takes an
+ * address and the doctor's own home-visit fee -- and simply had no door on this
+ * screen.
+ */
+const MODES: {
+  key: Mode
+  title: string
+  body: string
+  icon: 'videocam-outline' | 'chatbubble-outline' | 'home-outline'
+}[] = [
+  {
+    key: 'video',
+    title: 'Video consultation',
+    body: 'Face to face on your phone. Turn your camera off during the call if the line is poor.',
+    icon: 'videocam-outline',
+  },
+  {
+    key: 'chat',
+    title: 'Chat consult',
+    body: 'Message a doctor you have seen before about results or medicines.',
+    icon: 'chatbubble-outline',
+  },
+  {
+    key: 'home_visit',
+    title: 'Home visit',
+    body: 'A doctor comes to you. Fewer doctors offer this, and it costs more than a video call.',
+    icon: 'home-outline',
+  },
 ]
 
 function pillFor(a: AppointmentWithRelations): { label: string; tone: PillTone } {
@@ -51,7 +88,7 @@ export function VirtualCareScreen({ navigation }: Props) {
       <Body>
         <View style={{ paddingHorizontal: 20, paddingBottom: 10, gap: 4 }}>
           <Text style={{ fontSize: 20, fontWeight: '800', letterSpacing: -0.4, color: t.q.ink }}>
-            See a doctor from home
+            See a doctor without travelling
           </Text>
           <Text style={{ fontSize: 13, lineHeight: 19, color: t.q.ink60 }}>
             You pay before you join the waiting room.
@@ -76,12 +113,32 @@ export function VirtualCareScreen({ navigation }: Props) {
           ))}
         </Card>
 
+        {/* Directly under the modes, before the fee line and before the
+            booking button. A patient books a video call expecting a hospital
+            visit at a distance, meets the limit halfway through something they
+            have already paid for, and reads the doctor's refusal as the doctor
+            being difficult. Read beforehand, the same refusal is what they were
+            told to expect -- so the door has to be on the way in, not in a
+            help menu. */}
+        <Card>
+          <Row
+            icon="information-circle-outline"
+            iconTone="teal"
+            title="What virtual care can and cannot do"
+            sub="Its limits, and what your doctor owes you"
+            chevron
+            onPress={() => navigation.navigate('VirtualCareGuidelines')}
+          />
+        </Card>
+
         {/* The handoff prints a price against each mode. Fees are set per
             doctor (doctors.virtual_fee), not per mode, so the real figure
             appears on the doctor you choose rather than being guessed here. */}
         <View style={{ paddingHorizontal: 20, paddingTop: 10 }}>
           <Text style={{ fontSize: 12, lineHeight: 18, color: t.q.ink60 }}>
-            Each doctor sets their own virtual fee. You see it before you pay.
+            {mode === 'home_visit'
+              ? 'Each doctor sets their own home-visit fee. You see it before you pay.'
+              : 'Each doctor sets their own virtual fee. You see it before you pay.'}
           </Text>
         </View>
 
@@ -123,9 +180,17 @@ export function VirtualCareScreen({ navigation }: Props) {
         <Btn
           grow
           label={mode === 'chat' ? 'Open messages' : 'Choose a doctor'}
-          onPress={() => mode === 'chat'
-            ? navigation.navigate('MainTabs', { screen: 'Messages' })
-            : navigation.navigate('DoctorSearch', { initialFilter: 'virtual' })}
+          onPress={() => {
+            if (mode === 'chat') {
+              navigation.navigate('MainTabs', { screen: 'Messages' })
+              return
+            }
+            // The filter the doctor search already understands, so a home visit
+            // lands on the doctors who actually do them rather than on everyone.
+            navigation.navigate('DoctorSearch', {
+              initialFilter: mode === 'home_visit' ? 'home_visit' : 'virtual',
+            })
+          }}
         />
       </BottomBar>
     </Screen>
