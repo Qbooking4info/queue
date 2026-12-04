@@ -27,6 +27,7 @@ import {
   Screen, AppBar, Body, Card, CardLabel, CardActions, CardAction, SectionHead,
   Row, Hair, Btn, SearchField, IconBtn, Initials, Empty, Pill, Mono,
   VisitMeta, QueueStrip,
+  PriorityTile, PriorityCarousel, PriorityAvatar,
   type PillTone,
 } from '@queue/shared/components/q'
 import type { AppointmentWithRelations } from '@queue/shared/lib/api'
@@ -226,6 +227,24 @@ export function HomeScreen({ navigation }: Props) {
   const firstName = user?.full_name?.trim().split(/\s+/)[0] ?? ''
 
   const visit = activeAppt ?? nextAppt
+
+  /**
+   * "1 of 3" on each tile.
+   *
+   * Counted from the same conditions that decide whether each page renders, so
+   * the badge cannot disagree with the dots. A badge is the only evidence on a
+   * still screenshot that there is anything to swipe to, which is the whole
+   * answer to the old objection that nobody swiped -- so one page gets no badge
+   * at all rather than a misleading "1 of 1".
+   */
+  const pages = [true, !!visit, !!carePlan].filter(Boolean).length
+  const pageBadge = (slot: number) => {
+    if (pages < 2) return undefined
+    // Which page this is, once the ones before it that did not render are
+    // discounted.
+    const before = [true, !!visit, !!carePlan].slice(0, slot).filter(Boolean).length
+    return `${before + 1} of ${pages}`
+  }
   const inQueue = !!activeAppt
   const pill = visit ? statusPill(visit, paid) : null
   const waitText = formatWait(wait)
@@ -359,144 +378,139 @@ export function HomeScreen({ navigation }: Props) {
 
         <View style={{ height: 12 }} />
 
-        {/* The priority carousel.
-            Page one is always whatever the patient is in the middle of -- the
-            visit they have booked, or the queue they are standing in -- and it
-            is drawn on the mark's dark teal rather than on another white card.
-            On a scrolling page of white cards the one thing most people opened
-            the app for was indistinguishable from the hospital list below it.
-            Page two is the care plan, which is a real second reason to open the
-            app but never a reason to displace a visit. */}
-        {/* What the patient is in the middle of.
-            This was a dark-teal tile in a horizontal carousel. The new handoff
-            keeps it an ordinary white card and gives the live numbers their own
-            tinted strip instead -- see QueueStrip in the kit for why that is
-            the better trade. The carousel went with it: there is one card here
-            now, and the care plan has its own row under "For you" below, which
-            is where the handoff puts it. */}
+        {/* What the patient is in the middle of -- and the other things that
+            slot has to reach.
+
+            Back on the mark's dark teal, and back in a carousel. Two reasons,
+            both from using it:
+
+            1. On a scrolling page of white cards the one thing most people open
+               the app for read as no more important than the hospital list
+               below it. The teal tile is the only saturated surface on the
+               screen, which is the point.
+            2. One tile meant one job. With an appointment occupying it there was
+               no quick way to book another -- and a patient can now hold
+               several, so "I already have one" is no longer a reason not to
+               offer it.
+
+            The pages each still have their own route elsewhere on the screen,
+            so the carousel adds reach and removes nothing. See the note at the
+            top of q/PriorityTile.tsx for why that matters. */}
         {loading && !visit ? (
           <View style={{ marginHorizontal: 16 }}><SkeletonCard /></View>
-        ) : visit ? (
-          <Card>
-            <View style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14 }}>
-              <CardLabel>
-                {inQueue ? (withDoctor ? 'With the doctor now' : 'In the queue') : 'Upcoming appointment'}
-              </CardLabel>
-
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 }}>
-                <Initials name={visit.doctor?.full_name ?? 'Queue'} size={46} />
-                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                  <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '700', letterSpacing: -0.24, color: t.q.ink }}>
-                    {visit.doctor?.full_name ?? 'Doctor assigned on arrival'}
-                  </Text>
-                  <Text numberOfLines={2} style={{ fontSize: 12.5, lineHeight: 17, color: t.q.ink60 }}>
-                    {[visit.doctor?.specialty?.name, visit.hospital?.name].filter(Boolean).join(' · ') || 'Your visit'}
-                  </Text>
-                </View>
-                {!!pill && <Pill label={pill.label} tone={pill.tone} solid={pill.solid} />}
-              </View>
-
-              <VisitMeta items={[dayLabel(visit.appointment_date), startTime(visit), visit.booking_ref]} />
-
-              {/* This card has always shown one visit, which was the whole
-                  story while a patient could hold only one live booking per
-                  hospital. They can now be booked a course of treatment -- and
-                  the hospital or their doctor can add dates to it from their
-                  own side -- so a patient with three visits ahead would see the
-                  soonest and have no way to know the others existed. One tap to
-                  the list that holds them. */}
-              {upcomingCount > 1 && (
-                <Pressable
-                  onPress={() => navigation.navigate('Appointments')}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${upcomingCount - 1} more appointment${upcomingCount - 1 === 1 ? '' : 's'} booked. Opens your appointments.`}
-                  hitSlop={6}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}
-                >
-                  <Ionicons name="layers-outline" size={14} color={t.q.primary} />
-                  <Text style={{ fontSize: 12.5, fontWeight: '600', color: t.q.primary }}>
-                    {upcomingCount - 1} more {upcomingCount - 1 === 1 ? 'visit' : 'visits'} booked
-                  </Text>
-                  <Ionicons name="chevron-forward" size={13} color={t.q.primary} />
-                </Pressable>
-              )}
-
-              {/* The thing the patient still has to do. Only drawn when they are
-                  not in the queue: once they are, the strip below carries the
-                  live state and this guidance is spent. Amber only when money or
-                  an approval is outstanding -- the ordinary "show your pass"
-                  line is information, not a warning, and tinting it would cry
-                  wolf on every booking. */}
-              {!inQueue && (
-                paid === false || isAwaitingDecision(visit) ? (
-                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, padding: 10, borderRadius: 10, backgroundColor: t.q.amberBg }}>
-                    <Ionicons name={paid === false ? 'card-outline' : 'time-outline'} size={16} color={t.q.amber} style={{ marginTop: 1 }} />
-                    <Text style={{ flex: 1, fontSize: 12.5, lineHeight: 17, color: t.q.amber }}>{upcomingNote}</Text>
-                  </View>
-                ) : (
-                  <Text style={{ fontSize: 12.5, lineHeight: 17, color: t.q.ink60, marginTop: 10 }}>{upcomingNote}</Text>
-                )
-              )}
-            </View>
-
-            {/* The live queue. `withDoctor` has no position to show -- the
-                patient is in the room, not in the line -- so it says so in
-                words rather than printing a number that no longer means
-                anything. */}
-            {inQueue && (
-              withDoctor || virtual ? (
-                <View style={{ paddingHorizontal: 16, paddingVertical: 12, backgroundColor: t.q.selSolid }}>
-                  <Text style={{ fontSize: 13.5, lineHeight: 19, fontWeight: '600', color: t.q.primary }}>{queueNote}</Text>
-                </View>
-              ) : (
-                <QueueStrip
-                  you={visit.queue_position ?? '—'}
-                  nowServing={nowServing}
-                  note={stripNote}
-                  onPress={() => navigation.navigate('LiveQueue', { appointmentId: visit.id })}
-                />
-              )
+        ) : (
+          <PriorityCarousel label="Your appointment, booking and care">
+            {/* ── Page: the visit, or the first booking ──────────────────── */}
+            {visit ? (
+              <PriorityTile
+                label={inQueue ? (withDoctor ? 'With the doctor now' : 'In the queue') : 'Upcoming appointment'}
+                badge={pageBadge(0)}
+                leading={<PriorityAvatar name={visit.doctor?.full_name ?? 'Queue'} />}
+                title={visit.doctor?.full_name ?? 'Doctor assigned on arrival'}
+                sub={[visit.doctor?.specialty?.name, visit.hospital?.name].filter(Boolean).join(' · ') || 'Your visit'}
+                pill={pill ? { label: pill.label, urgent: pill.tone === 'amber' || pill.tone === 'red' } : undefined}
+                meta={[dayLabel(visit.appointment_date), startTime(visit), visit.booking_ref]}
+                /* The queue numbers, as the tile's own figures rather than the
+                   white card's QueueStrip. `withDoctor` has no position to show
+                   -- the patient is in the room, not in the line -- so it falls
+                   back to the note, which says that in words instead of
+                   printing a number that no longer means anything. */
+                figures={inQueue && !withDoctor && !virtual
+                  ? [
+                      { label: 'You are', value: visit.queue_position ?? '—', hero: true },
+                      { label: 'Now serving', value: nowServing ?? '—', accent: true,
+                        note: 'someone else' },
+                    ]
+                  : undefined}
+                note={inQueue && (withDoctor || virtual) ? queueNote : (!inQueue ? upcomingNote : stripNote)}
+                noteIcon={paid === false ? 'card-outline' : isAwaitingDecision(visit) ? 'time-outline' : undefined}
+                actions={
+                  virtual && withDoctor
+                    ? [
+                        { label: 'Join the call', onPress: () => navigation.navigate('VideoCall', { appointmentId: visit.id, doctorName: visit.doctor?.full_name ?? 'your doctor' }) },
+                        { label: 'Details', onPress: () => navigation.navigate('AppointmentDetail', { appointment: visit }) },
+                      ]
+                    : inQueue
+                      ? [
+                          { label: 'Live queue', onPress: () => navigation.navigate('LiveQueue', { appointmentId: visit.id }) },
+                          { label: 'Queue pass', onPress: () => navigation.navigate('QueuePass', { appointmentId: visit.id }) },
+                        ]
+                      : [
+                          { label: 'View booking', onPress: () => navigation.navigate('AppointmentDetail', { appointment: visit }) },
+                          { label: 'Queue pass', onPress: () => navigation.navigate('QueuePass', { appointmentId: visit.id }) },
+                        ]
+                }
+                onPress={() => navigation.navigate('AppointmentDetail', { appointment: visit })}
+              />
+            ) : (
+              <PriorityTile
+                label="Your next step"
+                badge={pageBadge(0)}
+                title="Book your first visit"
+                sub="Find a hospital near you, see a doctor from home, or browse by specialty."
+                note="Your appointment, queue number and care plan all appear here once you have one."
+                actions={[
+                  { label: 'Book a visit', onPress: () => navigation.navigate('BookType') },
+                  { label: 'See a doctor online', onPress: () => navigation.navigate('VirtualCare') },
+                ]}
+              />
             )}
 
-            <CardActions>
-              {virtual && withDoctor ? (
-                <>
-                  <CardAction first label="Join the call"
-                    onPress={() => navigation.navigate('VideoCall', { appointmentId: visit.id, doctorName: visit.doctor?.full_name ?? 'your doctor' })} />
-                  <CardAction label="Details" onPress={() => navigation.navigate('AppointmentDetail', { appointment: visit })} />
-                </>
-              ) : inQueue ? (
-                <>
-                  <CardAction first label="Live queue" onPress={() => navigation.navigate('LiveQueue', { appointmentId: visit.id })} />
-                  <CardAction label="Queue pass" onPress={() => navigation.navigate('QueuePass', { appointmentId: visit.id })} />
-                </>
-              ) : (
-                <>
-                  <CardAction first label="View booking" onPress={() => navigation.navigate('AppointmentDetail', { appointment: visit })} />
-                  <CardAction label="Queue pass" onPress={() => navigation.navigate('QueuePass', { appointmentId: visit.id })} />
-                </>
-              )}
-            </CardActions>
-          </Card>
-        ) : (
-          /* Nothing booked. The slot stays alive rather than collapsing, because
-             "what do I do next" is still the question this card answers. */
-          <Card>
-            <View style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4 }}>
-              <CardLabel>Your next step</CardLabel>
-              <Text style={{ fontSize: 16, fontWeight: '700', letterSpacing: -0.24, color: t.q.ink, marginTop: 8 }}>
-                Book your first visit
-              </Text>
-              <Text style={{ fontSize: 12.5, lineHeight: 17, color: t.q.ink60, marginTop: 4 }}>
-                Find a hospital near you, see a doctor from home, or browse by specialty. Your appointment, queue
-                number and care plan all appear here once you have one.
-              </Text>
-            </View>
-            <CardActions>
-              <CardAction first label="Book a visit" onPress={() => navigation.navigate('BookType')} />
-              <CardAction label="See a doctor online" onPress={() => navigation.navigate('VirtualCare')} />
-            </CardActions>
-          </Card>
+            {/* ── Page: book another ─────────────────────────────────────────
+                Only when something is already booked: with nothing booked,
+                page one IS the booking page and this would be the same card
+                twice. */}
+            {!!visit && (
+              <PriorityTile
+                label="Book another"
+                badge={pageBadge(1)}
+                title={upcomingCount > 1 ? `${upcomingCount} visits booked` : 'Need another visit?'}
+                sub="A second appointment does not replace this one — different day, different clinic, or a different hospital entirely."
+                figures={upcomingCount > 0
+                  ? [{ label: 'Upcoming', value: upcomingCount, note: upcomingCount === 1 ? 'this one' : 'including this one' }]
+                  : undefined}
+                note="You can hold up to five at once."
+                noteIcon="calendar-outline"
+                actions={[
+                  { label: 'Book a visit', onPress: () => navigation.navigate('BookType') },
+                  { label: 'See a doctor online', onPress: () => navigation.navigate('VirtualCare') },
+                ]}
+              />
+            )}
+
+            {/* ── Page: the care plan ─────────────────────────────────────── */}
+            {!!carePlan && (
+              <PriorityTile
+                label={carePlan.own ? 'Your own goal' : 'Your care plan'}
+                badge={pageBadge(2)}
+                title={carePlan.title}
+                sub={carePlan.from ?? 'A goal you set yourself'}
+                meta={carePlan.planCount > 1 ? [`1 of ${carePlan.planCount} plans`] : undefined}
+                figures={carePlan.due > 0
+                  ? [
+                      { label: 'Done today', value: `${carePlan.done}/${carePlan.due}`, hero: true },
+                      ...(carePlan.percent != null
+                        ? [{ label: 'Overall', value: carePlan.percent, unit: '%' } as const]
+                        : []),
+                    ]
+                  : carePlan.percent != null
+                    ? [{ label: 'Overall', value: carePlan.percent, unit: '%', hero: true }]
+                    : undefined}
+                note={
+                  carePlan.due === 0 ? 'Nothing due today.'
+                    : carePlan.done >= carePlan.due ? 'All done today.'
+                    : carePlan.nextTask ? `Next up: ${carePlan.nextTask}`
+                    : 'Something is still due today.'
+                }
+                noteIcon={carePlan.due > 0 && carePlan.done < carePlan.due ? 'ellipse-outline' : 'checkmark-done-outline'}
+                actions={[
+                  { label: 'Open the plan', onPress: () => navigation.navigate('CarePlans') },
+                  { label: 'Track vitals', onPress: () => navigation.navigate('TrackVitals') },
+                ]}
+                onPress={() => navigation.navigate('CarePlans')}
+              />
+            )}
+          </PriorityCarousel>
         )}
 
         {failed && (

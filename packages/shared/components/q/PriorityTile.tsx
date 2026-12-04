@@ -1,19 +1,25 @@
 /**
- * SUPERSEDED by the 2026-11-30 handoff. Nothing renders this any more.
+ * IN USE AGAIN as of 2026-12-04, on the patient home screen.
  *
- * It solved a real problem -- on a scrolling page of white cards, the one thing
- * most people opened the app for had no more presence than the hospital list
- * below it -- by inverting the whole tile onto the mark's dark teal. The new
- * handoff solves the same problem more cheaply: an ordinary white card, moved to
- * the top of the page, with a tinted strip carrying only the two numbers that
- * change (see `QueueStrip` in kit.tsx). That keeps the card a card, needs no
- * inverted twin of every status colour, and drops the horizontal carousel --
- * which hid the care plan on a second page nobody swiped to.
+ * History, because it explains the shape. This was written to solve a real
+ * problem -- on a scrolling page of white cards, the one thing most people open
+ * the app for had no more presence than the hospital list below it -- by
+ * inverting the whole tile onto the mark's dark teal. The 2026-11-30 handoff
+ * replaced it with an ordinary white card plus a tinted strip (`QueueStrip` in
+ * kit.tsx), and this file was marked SUPERSEDED but deliberately kept, on the
+ * grounds that the inversion and the carousel were the only ones of their kind
+ * in the kit and would be expensive to rebuild "if the dark tile comes back".
+ * It came back: the appointment is the most important thing on the screen and
+ * was not reading that way, and a single tile left no room for the other thing
+ * a patient needs from that slot -- booking another visit.
  *
- * Kept, not deleted, because the inversion work and the carousel are the only
- * ones of their kind in the kit and would be expensive to rebuild if the dark
- * tile comes back. Safe to delete along with __tests__/priority-tile.test.tsx
- * once it is clear it is not wanted.
+ * The one real objection in the supersede note was that the carousel "hid the
+ * care plan on a second page nobody swiped to". That is answered not by
+ * assuming people swipe but by not relying on it: the tile carries a "1 of 3"
+ * badge so there is visible evidence of more, the dots below are real controls
+ * rather than decoration, and -- the part that actually settles it -- every page
+ * in the carousel still has its own route elsewhere on the screen. The care
+ * plan remains in "For you" below. The carousel adds reach; it removes nothing.
  *
  * ── Original note ───────────────────────────────────────────────────────────
  *
