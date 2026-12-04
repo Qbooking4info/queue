@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { View, ScrollView, Pressable, TouchableOpacity, RefreshControl, ActivityIndicator, Modal, Switch, TextInput } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { Ionicons } from '@expo/vector-icons'
@@ -15,9 +15,27 @@ import {
 import { haptics } from '@queue/shared/lib/haptics'
 import {
   Screen, AppBar, Body, Card, Row, Hair, SectionHead, Stat, Btn, BottomBar,
-  Empty, IconBtn,
+  Empty, IconBtn, Sheet,
 } from '@queue/shared/components/q'
 import { SchedulePicker, durationLabel, type Schedule } from '@queue/shared/components/ui/SchedulePicker'
+import { ReadingEntry, emptyReading, RecordTaskSheet, type ReadingValue } from '@queue/shared/components/care'
+import { keepOccurrence } from '@queue/shared/lib/carePlanDue'
+import { carePlanTaskColumns, supportsReadings } from '@queue/shared/lib/carePlanColumns'
+import { todayLocalDate } from '@queue/shared/lib/format'
+import { CalendarPicker } from '@queue/shared/components/CalendarPicker'
+import { TimePicker } from '@queue/shared/components/booking/TimePicker'
+import { MEASURES, type MeasureKind } from '@queue/shared/lib/readings'
+// The rules for what "done" means live in shared/lib/carePlanProgress so this
+// screen and the home screen's priority tile cannot drift apart on them.
+import {
+  periods, logsSince, slotsOf, dueTasks, slotLog, todayProgress, planProgress,
+} from '@queue/shared/lib/carePlanProgress'
+// "This week" and the streak are the same arithmetic the progress graph uses, so
+// they come from the same module rather than being counted again here. Two
+// screens disagreeing about a streak is worse than neither showing one.
+import { dailySeries } from '@queue/shared/lib/carePlanAdherence'
+import { getReadingSeries, formatReading, bandOf, MEASURES as M, type Reading } from '@queue/shared/lib/readings'
+import { Mono } from '@queue/shared/components/q'
 
 interface Props { navigation: any }
 
@@ -27,9 +45,14 @@ interface Props { navigation: any }
 // the server. Caretakers see the plans of whoever they're managing.
 
 type Cadence = CarePlanPeriod
-interface Task { id: string; title: string; cadence: Cadence; due_on: string | null; sort_order: number; times_per_period: number; ends_on: string | null }
+interface Task { id: string; title: string; cadence: Cadence; due_on: string | null; sort_order: number; times_per_period: number; ends_on: string | null; measure: MeasureKind | null }
 interface TaskTime { id: string; task_id: string; slot: number; time_of_day: string; enabled: boolean; day_of_week: number | null; day_of_month: number | null }
 interface Plan {
+  // Whose plan it is. A caretaker's current_patient_ids() covers their
+  // dependents, so this screen lists the dependent's plans too, and a reading
+  // entered against one belongs in the dependent's record -- not in the
+  // caretaker's, which is where user.id would have put it.
+  patient_id: string;
   id: string; title: string; source: 'clinical' | 'self'; condition: string | null; notes: string | null; starts_on: string; ends_on: string | null
   next_check_in: string | null; hospital: { name: string } | null; doctor: { full_name: string | null } | null; tasks: Task[]
 }
@@ -37,15 +60,6 @@ interface Log { id: string; task_id: string; plan_id: string; done_on: string; s
 
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const fmt = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
-
-// Monday of this week, so "weekly" means once per calendar week.
-function weekStart(): string {
-  const d = new Date(); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); return ymd(d)
-}
-// The 1st, so "monthly" means once per calendar month.
-function monthStart(): string {
-  const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`
-}
 
 /**
  * How often, in the words the patient chose it with: the count and the period
@@ -77,25 +91,82 @@ const ordinal = (n: number) => {
 export function CarePlansScreen({ navigation }: Props) {
   const { theme: t } = useTheme()
   const [plans, setPlans] = useState<Plan[] | null>(null)
+  /** Why the list is empty, when it is empty because something broke. */
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [logs, setLogs] = useState<Log[]>([])
   const [times, setTimes] = useState<TaskTime[]>([])
   const [editing, setEditing] = useState<Task | null>(null)
   const [adding, setAdding] = useState(false)
+  /**
+   * The plan whose "Record something" sheet is open.
+   *
+   * Distinct from `recording` below, which is the per-task, per-slot tick
+   * opened from a task row. This one is the door from the plan itself: pick
+   * the task, then say when.
+   */
+  const [recordPlan, setRecordPlan] = useState<Plan | null>(null)
+  /** Whether patient_readings exists yet -- see lib/carePlanColumns. */
+  const [canRecordReadings, setCanRecordReadings] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
+  /** The occurrence whose reading is being entered, if any. */
+  const [recording, setRecording] = useState<{ plan: Plan; task: Task; slot: number } | null>(null)
+  /**
+   * Recent readings, keyed by measure.
+   *
+   * Only the measures this patient's plans actually ask for are fetched. A plan
+   * about blood pressure has no reason to pull a weight series, and showing an
+   * empty "Weight" section under a BP plan invites the patient to think they
+   * were supposed to be weighing themselves.
+   */
+  const [readings, setReadings] = useState<Partial<Record<MeasureKind, Reading[]>>>({})
 
-  const today = ymd(new Date())
-  const monday = weekStart()
-  const first = monthStart()
-  // Ticks are counted against each task's own period, so the logs have to reach
-  // back to whichever period began earlier.
-  const since = monday < first ? monday : first
+  // Computed once per render so a count cannot straddle midnight halfway
+  // through. Ticks are measured against each task's own period, so the logs
+  // have to reach back to whichever period began earlier.
+  const P = periods()
+  const today = P.today
+  /**
+   * How far back to read logs.
+   *
+   * `logsSince` returns the start of the current week or month, whichever is
+   * earlier -- the window the per-period tick counts need. That is between 1 and
+   * 31 days depending on the date, which is fine for "done this period" and
+   * useless for "this week" and a streak: on the first Monday of a month it
+   * reaches back exactly one day, and the week figure would read 0 of 14.
+   *
+   * So the query also reaches back 30 days. The extra rows cost nothing and
+   * change no existing figure, because slotLog filters every log against its
+   * own task's period start -- an older log is already ignored by the tick
+   * counts and is only visible to the adherence series, which wants it.
+   */
+  const since = (() => {
+    const d = new Date()
+    d.setDate(d.getDate() - 30)
+    const thirty = ymd(d)
+    const periodic = logsSince(P)
+    return periodic < thirty ? periodic : thirty
+  })()
 
   const load = useCallback(async () => {
+    // `measure` only when the column exists. Asking for it unconditionally was
+    // the bug that made this screen blank: PostgREST rejects the whole select
+    // when one embedded column is unknown, the error branch below set an empty
+    // list, and every plan the patient had disappeared -- while the home
+    // screen, whose query happens not to ask for `measure`, still showed one.
+    const taskCols = await carePlanTaskColumns()
     const { data, error } = await supabase.from('care_plans')
-      .select('id, title, source, condition, notes, starts_on, ends_on, next_check_in, hospital:hospitals(name), doctor:doctors(full_name), tasks:care_plan_tasks(id, title, cadence, due_on, sort_order, times_per_period, ends_on)')
+      .select(`id, patient_id, title, source, condition, notes, starts_on, ends_on, next_check_in, hospital:hospitals(name), doctor:doctors(full_name), tasks:care_plan_tasks(${taskCols})`)
       .eq('status', 'active').order('created_at', { ascending: false })
-    if (error) { setPlans([]); setRefreshing(false); return }
+    if (error) {
+      // Still swallowed rather than thrown -- but no longer silent. A blank
+      // care-plan screen and a care-plan screen that failed to load are
+      // different things and the patient is entitled to know which.
+      console.warn('[CarePlansScreen] load failed:', error.message)
+      setLoadError(error.message)
+      setPlans([]); setRefreshing(false); return
+    }
+    setLoadError(null)
     const ps = ((data ?? []) as any[]).map(p => ({ ...p, tasks: (p.tasks ?? []).sort((a: Task, b: Task) => a.sort_order - b.sort_order) })) as Plan[]
     setPlans(ps)
     if (ps.length) {
@@ -124,36 +195,51 @@ export function CarePlansScreen({ navigation }: Props) {
         })
         .filter(Boolean) as ReminderSlot[]
       syncCarePlanReminders(slots).catch(() => {})
-    } else { setLogs([]); setTimes([]) }
+
+      // One request per measure the plans track, in parallel. Readings belong to
+      // the patient rather than the plan, so they are fetched per measure and
+      // not per plan -- a caretaker looking at two plans for the same person
+      // should not see the same blood-pressure series twice.
+      const measures = Array.from(new Set(
+        ps.flatMap(pl => pl.tasks.map(tk => tk.measure).filter(Boolean)),
+      )) as MeasureKind[]
+      if (measures.length) {
+        // Whose readings. The caretaker case again: these plans may belong to a
+        // dependent, and the series has to come from that person's record.
+        const patientIds = Array.from(new Set(ps.map(pl => pl.patient_id)))
+        const entries = await Promise.all(measures.map(async k => {
+          const rows = await Promise.all(patientIds.map(id => getReadingSeries(id, k, 14).catch(() => [] as Reading[])))
+          // Newest first, so the card can show the last few without sorting again.
+          const flat = rows.flat().sort((a, b) => b.taken_at.localeCompare(a.taken_at))
+          return [k, flat] as const
+        }))
+        setReadings(Object.fromEntries(entries.filter(([, v]) => v.length)) as Partial<Record<MeasureKind, Reading[]>>)
+      } else setReadings({})
+    } else { setLogs([]); setTimes([]); setReadings({}) }
     setRefreshing(false)
   }, [since])
 
   useFocusEffect(useCallback(() => { load() }, [load]))
 
-  // When the task's current period began. Every tick is counted inside it, so
-  // a twice-a-week goal resets on Monday and a monthly one on the 1st.
-  const periodStart = (task: Task) =>
-    task.cadence === 'daily' ? today : task.cadence === 'weekly' ? monday : first
+  // Probed once; cached for the session in lib/carePlanColumns.
+  useEffect(() => { supportsReadings().then(setCanRecordReadings) }, [])
 
-  // What "done" means for one occurrence of the current period. Three times a
-  // day has three of these; twice a week also has two, ticked on any two days.
-  const doneLog = (task: Task, slot = 0) => {
-    if (task.cadence === 'once') return logs.find(l => l.task_id === task.id)
-    const from = periodStart(task)
-    return logs.find(l => l.task_id === task.id && l.done_on >= from && l.slot === slot)
-  }
-  const slotsOf = (task: Task) => (task.cadence === 'once' ? 1 : Math.max(1, task.times_per_period ?? 1))
-  // A task that has run its course keeps its history but stops asking, so a
-  // one-week course of antibiotics does not sit in the list for good.
-  const live = (task: Task) => task.ends_on == null || task.ends_on >= today
-  // What to show: everything live that repeats, plus one-offs due or overdue.
-  const todaysTasks = (p: Plan) =>
-    p.tasks.filter(task => live(task) && (task.cadence !== 'once' || (task.due_on != null && task.due_on <= today)))
+  const doneLog = (task: Task, slot = 0) => slotLog(logs, task, slot, P)
 
   async function toggle(plan: Plan, task: Task, slot = 0) {
     if (busy) return
-    setBusy(`${task.id}:${slot}`)
     const existing = doneLog(task, slot)
+
+    // A task whose plan asks for a reading cannot be satisfied by a tap: the
+    // tick and the number are one event, and a tick without it would record
+    // "I checked my blood pressure" with no blood pressure. Untick still works
+    // as a tap, since removing a tick needs nothing typed.
+    if (!existing && task.measure) {
+      setRecording({ plan, task, slot })
+      return
+    }
+
+    setBusy(`${task.id}:${slot}`)
     if (existing && existing.done_on >= ymd(new Date(Date.now() - 86_400_000))) {
       const { error } = await supabase.from('care_plan_task_logs').delete().eq('id', existing.id)
       if (error) Alert.alert('Could not update', error.message)
@@ -170,32 +256,17 @@ export function CarePlansScreen({ navigation }: Props) {
     setBusy(null)
   }
 
-  // Progress, each task measured against its own current period: today for a
-  // daily task, this week for a weekly one, this month for a monthly one.
-  // Mixing them into one bar is the point -- the patient wants to know whether
-  // they are on top of the plan, not of a calendar week.
-  const planProgress = (p: Plan) => {
-    let expected = 0, done = 0
-    for (const task of p.tasks) {
-      if (!live(task)) continue
-      const per = slotsOf(task)
-      if (task.cadence === 'once') {
-        if (task.due_on && task.due_on <= today) { expected += 1; done += logs.some(l => l.task_id === task.id) ? 1 : 0 }
-        continue
-      }
-      // A daily task only asks for today's doses; a weekly or monthly one asks
-      // for the whole period, so it reads as incomplete until it is kept.
-      const from = [periodStart(task), p.starts_on].sort()[1]
-      const tl = logs.filter(l => l.task_id === task.id && l.done_on >= from)
-      expected += per
-      done += Math.min(per, tl.length)
-    }
-    return expected ? Math.round((done / expected) * 100) : null
-  }
 
   return (
     <Screen>
-      <AppBar title="Care plans" onBack={() => navigation.goBack()} />
+      <AppBar
+        title="Care plans"
+        onBack={() => navigation.goBack()}
+        right={
+          <Btn small variant="ghost" label="Progress" icon="stats-chart-outline"
+            onPress={() => navigation.navigate('CareProgress')} />
+        }
+      />
 
       <Body refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load() }}
@@ -207,24 +278,58 @@ export function CarePlansScreen({ navigation }: Props) {
           </Text>
         </View>
 
+        {/* Vitals get their own door, above the plans rather than inside one.
+            Tracking your own blood pressure is something a patient decides to
+            do, often with no prescribed plan at all -- so a patient with no
+            plan had nowhere to put a reading, and a patient with one had to
+            know that "task" and "vital" were the same idea. */}
+        <Card>
+          <Row
+            icon="pulse-outline"
+            iconTone="teal"
+            title="Track vitals"
+            sub="Blood pressure, blood sugar, weight — with a reminder when it is due"
+            chevron
+            onPress={() => { haptics.tap(); navigation.navigate('TrackVitals') }}
+          />
+        </Card>
+        <View style={{ height: 12 }} />
+
         {plans == null ? (
           <ActivityIndicator color={t.q.primary} style={{ marginTop: 40 }} />
         ) : plans.length === 0 ? (
           <Card>
-            <Empty
-              icon="checkbox-outline"
-              title="No plan yet"
-              body="Your hospital or doctor can set one after a visit — for blood pressure, diabetes or recovery. You can also set a goal of your own right now."
-              action="Set your own goal"
-              onAction={() => setAdding(true)}
-            />
+            {/* "No plan yet" and "we could not load your plans" look identical
+                to a patient and are not the same thing. A patient whose doctor
+                set a plan last week, told it they have none, concludes the
+                doctor never did it. */}
+            {loadError ? (
+              <Empty
+                icon="cloud-offline-outline"
+                title="Could not load your plans"
+                body="This is a problem at our end, not a sign that you have none. Pull down to try again."
+                action="Try again"
+                onAction={() => { setPlans(null); load() }}
+              />
+            ) : (
+              <Empty
+                icon="checkbox-outline"
+                title="No plan yet"
+                body="Your hospital or doctor can set one after a visit — for blood pressure, diabetes or recovery. You can also set a goal of your own right now."
+                action="Set your own goal"
+                onAction={() => setAdding(true)}
+              />
+            )}
           </Card>
         ) : plans.map(p => {
-          const pct = planProgress(p)
-          const due = todaysTasks(p)
-          const doneToday = due.reduce((n, task) => n + Array.from({ length: slotsOf(task) })
-            .filter((_, slot) => !!doneLog(task, slot)).length, 0)
-          const dueToday = due.reduce((n, task) => n + slotsOf(task), 0)
+          const pct = planProgress(p.tasks, logs, P, p.starts_on)
+          const due = dueTasks(p.tasks, today)
+          const { due: dueToday, done: doneToday } = todayProgress(p.tasks, logs, P)
+          // Seven days, this plan's own tasks and logs. `week.expected` counts
+          // only occurrences actually scheduled on a day, so a plan with no
+          // chosen reminder times reports 0 of 0 rather than inventing a
+          // denominator -- and `unscheduled` says how many tasks that left out.
+          const week = dailySeries(p.tasks, times, logs, p.starts_on, 7)
 
           return (
             <View key={p.id}>
@@ -245,15 +350,44 @@ export function CarePlansScreen({ navigation }: Props) {
                       <View style={{ width: `${pct}%`, height: '100%', backgroundColor: t.q.primary }} />
                     </View>
                   )}
+
+                  {/* The daily action, at the top of the plan rather than
+                      buried among its task rows. A plan is read once and acted
+                      on every day, so what somebody opens it for is "record
+                      that I did it", not "remind me what it says". */}
+                  <View style={{ marginTop: 10 }}>
+                    <Btn
+                      grow
+                      label="Record something"
+                      icon="add-circle-outline"
+                      variant="secondary"
+                      onPress={() => { haptics.tap(); setRecordPlan(p) }}
+                    />
+                  </View>
                   {!!p.notes && (
                     <Text style={{ fontSize: 13, lineHeight: 19, color: t.q.ink70, marginTop: 4 }}>{p.notes}</Text>
                   )}
                 </View>
 
                 <Hair inset={0} />
+                {/* The handoff's two figures, plus the check-in date.
+                    "Today" moved to the Today heading below, where the tasks it
+                    counts actually are -- it was being read twice, once here as
+                    a figure and once there as a list, and the two could differ
+                    by a tap. */}
                 <View style={{ flexDirection: 'row' }}>
-                  <Stat label="Today" value={`${doneToday} of ${dueToday}`} note="done" />
-                  <Stat label="Plan so far" value={pct != null ? `${pct}%` : '—'} note="of every task" />
+                  <Stat
+                    label="This week"
+                    value={week.expected > 0 ? `${week.done} of ${week.expected}` : '—'}
+                    note={week.expected > 0 ? 'kept' : 'nothing scheduled'}
+                  />
+                  <Stat
+                    label="Streak"
+                    value={week.streak > 0 ? week.streak : '—'}
+                    unit={week.streak > 0 ? (week.streak === 1 ? 'day' : 'days') : undefined}
+                    note={week.streak > 0 ? 'in a row' : 'start today'}
+                    tone={week.streak > 0 ? 'green' : undefined}
+                  />
                   <Stat
                     label="Next check-in"
                     value={p.next_check_in ? fmt(p.next_check_in).replace(/,/g, '') : '—'}
@@ -263,7 +397,7 @@ export function CarePlansScreen({ navigation }: Props) {
                 </View>
               </Card>
 
-              <SectionHead title="Today" />
+              <SectionHead title={dueToday > 0 ? `Today · ${doneToday} of ${dueToday} done` : 'Today'} />
               <Card>
                 {due.length === 0 ? (
                   <Row icon="checkmark-done-outline" iconTone="green" title="Nothing due today"
@@ -280,7 +414,15 @@ export function CarePlansScreen({ navigation }: Props) {
                           <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={{ fontSize: 15, fontWeight: '600', color: t.q.ink }}>{task.title}</Text>
                             <Text style={{ fontSize: 12, color: t.q.ink60, marginTop: 2 }}>
-                              {freqLabel(task)}{task.ends_on ? ` · until ${fmt(task.ends_on)}` : ''}
+                              {[
+                                freqLabel(task),
+                                // Said on the row, so the patient knows before
+                                // tapping that this one wants a number -- a tap
+                                // that opens a keypad unannounced reads as a
+                                // misfire.
+                                task.measure ? `records ${MEASURES[task.measure].label.toLowerCase()}` : null,
+                                task.ends_on ? `until ${fmt(task.ends_on)}` : null,
+                              ].filter(Boolean).join(' · ')}
                             </Text>
                           </View>
 
@@ -352,7 +494,86 @@ export function CarePlansScreen({ navigation }: Props) {
             </View>
           )
         })}
+
+        {/* Readings.
+            Outside the plans loop on purpose: a reading belongs to the person,
+            not to the plan that asked for it, so two plans tracking blood
+            pressure must not show the same series twice.
+
+            The last four of each measure, newest first. Four because the point
+            here is "is this moving", which needs more than one number and far
+            less than a chart -- the chart is a tap away on Progress, and
+            putting one here would make this screen about the graph rather than
+            about what is due today. */}
+        {Object.keys(readings).length > 0 && (
+          <>
+            <SectionHead title="Readings" action="See progress"
+              onAction={() => navigation.navigate('CareProgress')} />
+            {(Object.keys(readings) as MeasureKind[]).map(kind => {
+              const rows = readings[kind] ?? []
+              if (!rows.length) return null
+              return (
+                <View key={kind} style={{ marginBottom: 10 }}>
+                  <Card>
+                    <View style={{ paddingHorizontal: 14, paddingTop: 12, paddingBottom: 2 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: t.q.ink }}>{M[kind].label}</Text>
+                    </View>
+                    {rows.slice(0, 4).map((r, i) => {
+                      const band = bandOf(r)
+                      // Only an out-of-band reading is coloured. Tinting every
+                      // normal one green turns the colour into decoration, and
+                      // then the one that matters reads as just another row.
+                      const tone = band === 'normal' ? undefined
+                        : band === 'high' ? t.q.red
+                        : band === 'raised' ? t.q.amber
+                        : t.q.blue
+                      return (
+                        <View key={r.id}>
+                          {i > 0 && <Hair />}
+                          <View style={{
+                            flexDirection: 'row', alignItems: 'center', gap: 12,
+                            paddingHorizontal: 14, paddingVertical: 10, minHeight: 48,
+                          }}>
+                            <Text style={{ flex: 1, fontSize: 13, color: t.q.ink60 }}>
+                              {new Date(r.taken_at).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
+                            </Text>
+                            {/* Self-reported readings are marked as such. A
+                                doctor reading this screen over the patient's
+                                shoulder should not mistake a home number for a
+                                clinic one. */}
+                            {r.source !== 'patient' && (
+                              <Text style={{ fontSize: 11, color: t.q.ink60 }}>
+                                {r.source === 'caregiver' ? 'caregiver' : 'clinic'}
+                              </Text>
+                            )}
+                            <Mono size={14} weight="700" color={tone ?? t.q.ink}>{formatReading(r)}</Mono>
+                          </View>
+                        </View>
+                      )
+                    })}
+                  </Card>
+                </View>
+              )
+            })}
+          </>
+        )}
       </Body>
+
+      {!!recordPlan && (
+        <RecordTaskSheet
+          patientId={recordPlan.patient_id}
+          planId={recordPlan.id}
+          planTitle={recordPlan.title}
+          tasks={recordPlan.tasks.map(task => ({
+            id: task.id,
+            title: task.title,
+            measure: (task as { measure?: any }).measure ?? null,
+          }))}
+          canRecordReadings={canRecordReadings}
+          onClose={() => setRecordPlan(null)}
+          onRecorded={load}
+        />
+      )}
 
       {!!plans?.length && (
         <BottomBar>
@@ -375,7 +596,129 @@ export function CarePlansScreen({ navigation }: Props) {
           onSaved={async () => { setEditing(null); await load() }}
         />
       )}
+
+      {recording && (
+        <RecordAndTickSheet
+          plan={recording.plan}
+          task={recording.task}
+          slot={recording.slot}
+          onClose={() => setRecording(null)}
+          onSaved={async () => { setRecording(null); haptics.success(); await load() }}
+        />
+      )}
     </Screen>
+  )
+}
+
+/**
+ * Ticking a task that asks for a number.
+ *
+ * The reading and the tick are saved as one action by keepOccurrence, which
+ * writes the reading first and points the tick at it -- so a tick never claims
+ * a measurement that failed to save. Same code path as the floating prompt on
+ * the home screen, so the two cannot record it differently.
+ */
+function RecordAndTickSheet({ plan, task, slot, onClose, onSaved }: {
+  plan: Plan
+  task: Task
+  slot: number
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const { theme: t } = useTheme()
+  const m = MEASURES[task.measure!]
+  const [value, setValue] = useState<ReadingValue>(emptyReading(task.measure!))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // When it was actually measured. Defaults to now, which is usually right --
+  // but a reading written on paper this morning and typed in at night belongs
+  // to the morning, and stamping it `now` would put the wrong number against
+  // the wrong part of the day on the trend the clinic reads.
+  const [takenDate, setTakenDate] = useState(todayLocalDate())
+  const [takenTime, setTakenTime] = useState(() => {
+    const d = new Date()
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  })
+  const [whenOpen, setWhenOpen] = useState(false)
+
+  const ready = value.value != null && (m.fields.length < 2 || value.value2 != null)
+
+  const takenAt = () => {
+    const [y, mo, d] = takenDate.split('-').map(Number)
+    const [hh, mm] = takenTime.split(':').map(Number)
+    return new Date(y, (mo ?? 1) - 1, d ?? 1, hh ?? 0, mm ?? 0, 0, 0)
+  }
+
+  const save = async () => {
+    setBusy(true); setError(null)
+    const err = await keepOccurrence({
+      patientId: plan.patient_id,
+      planId: plan.id,
+      taskId: task.id,
+      slot,
+      measure: task.measure,
+      value: value.value ?? undefined,
+      value2: value.value2,
+      unit: value.unit,
+      doneOn: takenDate,
+      doneAt: takenAt(),
+    })
+    setBusy(false)
+    if (err) { setError(err); return }
+    onSaved()
+  }
+
+  if (whenOpen) {
+    return (
+      <Sheet title="When was this taken?" sub={task.title} onClose={() => setWhenOpen(false)}>
+        <ScrollView style={{ maxHeight: 440 }}>
+          <View style={{ gap: 14 }}>
+            <TimePicker
+              value={takenTime}
+              onChange={v => setTakenTime(v ?? takenTime)}
+              allowEarliest={false}
+              label="Time"
+              fromHour={0}
+              toHour={24}
+              stepMinutes={30}
+            />
+            <CalendarPicker
+              value={takenDate}
+              onChange={setTakenDate}
+              minDate="2000-01-01"
+              maxDate={todayLocalDate()}
+              theme={t}
+            />
+            <Btn grow label="Use this time" onPress={() => setWhenOpen(false)} />
+          </View>
+        </ScrollView>
+      </Sheet>
+    )
+  }
+
+  const whenLabel = `${takenDate === todayLocalDate() ? 'Today' : takenDate} at ${takenTime}`
+
+  return (
+    <Sheet title={task.title} sub={m.label} onClose={onClose}>
+      <View style={{ gap: 16 }}>
+        <ReadingEntry kind={task.measure!} value={value} onChange={setValue} autoFocus
+          onSubmit={ready ? save : undefined} />
+        <Row
+          icon="time-outline"
+          title="Taken"
+          right={<Text style={{ fontSize: 14, fontWeight: '700', color: t.q.ink }}>{whenLabel}</Text>}
+          chevron
+          onPress={() => setWhenOpen(true)}
+        />
+        {error && <Text style={{ fontSize: 12.5, color: t.q.red }}>{error}</Text>}
+        <Btn grow label="Save and tick off" icon="checkmark" loading={busy} disabled={!ready} onPress={save} />
+        <Text style={{ fontSize: 11.5, lineHeight: 17, color: t.q.ink60 }}>
+          Kept in your readings as well as ticked off here, so it builds into a trend your clinic
+          can read.
+        </Text>
+      </View>
+    </Sheet>
   )
 }
 

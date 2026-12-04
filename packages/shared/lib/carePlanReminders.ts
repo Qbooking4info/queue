@@ -1,6 +1,8 @@
 import * as Notifications from 'expo-notifications'
 import { Platform } from 'react-native'
 import { supabase } from './supabase'
+import { MEASURES, type MeasureKind } from './readings'
+import { supportsMeasure } from './carePlanColumns'
 
 /**
  * Care plan reminders, scheduled on the device.
@@ -46,6 +48,13 @@ export interface ReminderSlot {
   dayOfMonth?: number | null
   /** Last day the task is asked for; null runs as long as the plan does. */
   endsOn?: string | null
+  /**
+   * Set when this task asks for a number. It changes what the alarm says: a
+   * reminder to take a tablet only has to name the tablet, but a reminder to
+   * measure something has to say what to do with the result, or the patient
+   * takes the reading and leaves it on a scrap of paper.
+   */
+  measure?: MeasureKind | null
 }
 
 function parseTime(t: string): { hour: number; minute: number } | null {
@@ -136,13 +145,25 @@ export async function syncCarePlanReminders(slots: ReminderSlot[]): Promise<numb
     try {
       const trigger = triggerFor(s, at)
       if (!trigger) continue
+      // A measurement reminder names the measurement and asks for the number;
+      // anything else names the task. Both ring on the same high-importance
+      // channel, which wakes the screen and makes a sound.
+      const content = s.measure
+        ? {
+            title: `Time to check your ${MEASURES[s.measure].label.toLowerCase()}`,
+            body: 'Tap to enter the reading once you have it.',
+          }
+        : { title: 'Care plan', body: s.title }
+
       await Notifications.scheduleNotificationAsync({
         identifier: idFor(s),
         content: {
-          title: 'Care plan',
-          body: s.title,
+          ...content,
           sound: 'default',
-          data: { type: 'care_plan', planId: s.planId, taskId: s.taskId, slot: s.slot },
+          data: {
+            type: 'care_plan', planId: s.planId, taskId: s.taskId, slot: s.slot,
+            measure: s.measure ?? null,
+          },
         },
         trigger,
       })
@@ -317,6 +338,11 @@ export async function addOwnGoal(input: {
   timesPerPeriod?: number
   /** How many weeks it runs for. Null or omitted means ongoing. */
   durationWeeks?: number | null
+  /**
+   * Set to track a vital rather than a plain habit. The task then asks for a
+   * number, its reminder says so, and the value is kept as a reading.
+   */
+  measure?: MeasureKind | null
 }): Promise<string | null> {
   const plan = await getOrCreateOwnGoalPlan()
   if ('error' in plan) return plan.error
@@ -325,7 +351,7 @@ export async function addOwnGoal(input: {
     .from('care_plan_tasks').select('sort_order')
     .eq('plan_id', plan.id).order('sort_order', { ascending: false }).limit(1).maybeSingle()
 
-  const { error } = await supabase.from('care_plan_tasks').insert({
+  const row: Record<string, unknown> = {
     plan_id: plan.id,
     title: input.title.trim().slice(0, 160),
     cadence: input.cadence,
@@ -334,7 +360,14 @@ export async function addOwnGoal(input: {
     times_per_period: clampPerPeriod(input.cadence, input.timesPerPeriod ?? 1),
     ends_on: endsOnInWeeks(input.durationWeeks ?? null),
     sort_order: (last?.sort_order ?? -1) + 1,
-  } as never)
+  }
+
+  // Only named when the column is really there: `measure` arrives with
+  // 20261129000001, and naming it before then makes PostgREST reject the whole
+  // insert -- which would stop a patient adding ANY goal, not just a vital.
+  if (input.measure && (await supportsMeasure())) row.measure = input.measure
+
+  const { error } = await supabase.from('care_plan_tasks').insert(row as never)
 
   return error?.message ?? null
 }
