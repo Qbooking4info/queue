@@ -11,26 +11,36 @@ import { toDisplayHospital } from '@queue/shared/lib/adapters'
 import { SkeletonCard } from '@queue/shared/components/ui/Skeleton'
 import { haptics } from '@queue/shared/lib/haptics'
 import {
-  Screen, AppBar, Body, Card, Hair, Seg, Chip, SearchField, IconBtn, Row, Empty,
+  Screen, AppBar, Body, Card, Hair, Seg, Chip, SearchField, IconBtn, Row, Empty, Mono,
 } from '@queue/shared/components/q'
+import { Pressable } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import {
+  SearchFilterSheet, EMPTY_FILTERS, activeFilterCount, describeFilters,
+  type SearchFilters,
+} from '@queue/shared/components/search/SearchFilterSheet'
 
 type Mode = 'hospitals' | 'doctors'
-type HospitalFilter = 'virtual' | 'open' | 'hmo' | 'emergency'
-type DoctorFilter = 'virtual' | 'home_visit'
 
 // The two sides are not asking the same question: a hospital can be "open now"
-// or take HMO, neither of which means anything for an independent doctor.
-const HOSPITAL_CHIPS: { key: HospitalFilter; label: string }[] = [
+// or take HMO, neither of which means anything for an independent doctor. Only
+// these differ -- specialty, area, LGA and distance are the same question on
+// both sides and live in the shared sheet.
+const HOSPITAL_TOGGLES = [
   { key: 'open', label: 'Open now' },
   { key: 'virtual', label: 'Offers virtual care' },
   { key: 'hmo', label: 'Accepts HMO' },
   { key: 'emergency', label: 'Emergency slots' },
 ]
 
-const DOCTOR_CHIPS: { key: DoctorFilter; label: string }[] = [
+const DOCTOR_TOGGLES = [
   { key: 'virtual', label: 'Sees patients online' },
   { key: 'home_visit', label: 'Does home visits' },
 ]
+
+const TOGGLE_LABELS: Record<string, string> = Object.fromEntries(
+  [...HOSPITAL_TOGGLES, ...DOCTOR_TOGGLES].map(tg => [tg.key, tg.label]),
+)
 
 interface Props { navigation: any }
 
@@ -40,8 +50,12 @@ export function SearchScreen({ navigation }: Props) {
 
   const [mode, setMode] = useState<Mode>('hospitals')
   const [q, setQ] = useState('')
-  const [hFilter, setHFilter] = useState<HospitalFilter | null>(null)
-  const [dFilter, setDFilter] = useState<DoctorFilter | null>(null)
+  // One set per mode. Switching tabs must not carry "Accepts HMO" over to a
+  // doctor search where it means nothing, nor silently drop an area the patient
+  // chose and will come back to.
+  const [hFilters, setHFilters] = useState<SearchFilters>(EMPTY_FILTERS)
+  const [dFilters, setDFilters] = useState<SearchFilters>(EMPTY_FILTERS)
+  const [sheetOpen, setSheetOpen] = useState(false)
   const [showMap, setShowMap] = useState(false)
 
   const [all, setAll] = useState<DisplayHospital[]>([])
@@ -71,17 +85,24 @@ export function SearchScreen({ navigation }: Props) {
     setDocLoading(true)
     searchIndependentDoctors({
       q: q.trim() || undefined,
-      visitType: dFilter ?? undefined,
+      specialtyId: dFilters.specialtyId ?? undefined,
+      visitType: dFilters.toggles.length === 1
+        ? (dFilters.toggles[0] as 'virtual' | 'home_visit')
+        : undefined,
+      state: dFilters.state ?? undefined,
+      city: dFilters.city ?? undefined,
     })
       .then(res => { if (!cancelled) setDoctors(res) })
       .finally(() => { if (!cancelled) setDocLoading(false) })
     return () => { cancelled = true }
-  }, [mode, q, dFilter])
+  }, [mode, q, dFilters])
 
   const km = (h: DisplayHospital) =>
     coords && h.latitude != null && h.longitude != null
       ? distanceKm(coords, { latitude: h.latitude, longitude: h.longitude })
       : null
+
+  const place = (v: string | null | undefined) => v?.trim().toLowerCase() ?? ''
 
   const results = all
     .map(h => ({ ...h, _km: km(h) }))
@@ -91,13 +112,32 @@ export function SearchScreen({ navigation }: Props) {
         h.name.toLowerCase().includes(needle) ||
         h.specialty.toLowerCase().includes(needle) ||
         h.services.some(s => s.toLowerCase().includes(needle))
-      const matchesFilter =
-        hFilter == null ? true :
-        hFilter === 'virtual' ? h.virtual :
-        hFilter === 'open' ? h.tagType === 'open' :
-        hFilter === 'hmo' ? (h.hmo ?? []).length > 0 :
-        hFilter === 'emergency' ? (h.emergencySlots ?? 0) > 0 : true
-      return matchesQuery && matchesFilter
+
+      // Every toggle must hold, not any: a patient who asks for open now AND
+      // accepts HMO wants both, and the old single-choice chip row could not
+      // express that at all.
+      const matchesToggles = hFilters.toggles.every(key =>
+        key === 'virtual' ? h.virtual :
+        key === 'open' ? h.tagType === 'open' :
+        key === 'hmo' ? (h.hmo ?? []).length > 0 :
+        key === 'emergency' ? (h.emergencySlots ?? 0) > 0 : true)
+
+      const matchesState = !hFilters.state || place(h.state) === place(hFilters.state)
+      const matchesCity = !hFilters.city || place(h.city) === place(hFilters.city)
+      // `lga` is not on the hospital payload yet (migration 20261202000001);
+      // city is checked as well so an LGA name that is also a city name still
+      // narrows instead of emptying the list.
+      const matchesLga = !hFilters.lga
+        || place((h as { lga?: string | null }).lga) === place(hFilters.lga)
+        || place(h.city) === place(hFilters.lga)
+
+      // A hospital with no coordinates is excluded from a distance filter
+      // rather than assumed near. It is still in the unfiltered list.
+      const withinDistance = hFilters.withinKm == null
+        || (h._km != null && h._km <= hFilters.withinKm)
+
+      return matchesQuery && matchesToggles && matchesState && matchesCity
+        && matchesLga && withinDistance
     })
     // Nearest first. A hospital with no coordinates sorts last rather than
     // being dropped -- it is still somewhere you can go.
@@ -108,6 +148,43 @@ export function SearchScreen({ navigation }: Props) {
       return a.name.localeCompare(b.name)
     })
 
+  /**
+   * The doctor list, with the parts the server cannot settle.
+   *
+   * A doctor has no position of their own -- theirs is wherever they practise --
+   * so their distance is the nearest of their hospitals, computed from the
+   * coords the search payload now carries.
+   */
+  const doctorResults = doctors
+    .map(d => {
+      const options = coords
+        ? d.hospitals
+            .filter(h => h.latitude != null && h.longitude != null)
+            .map(h => distanceKm(coords, { latitude: h.latitude as number, longitude: h.longitude as number }))
+        : []
+      return { d, _km: options.length ? Math.min(...options) : null }
+    })
+    .filter(({ d, _km }) => {
+      // Both toggles on means the server was given neither, so apply the union.
+      if (dFilters.toggles.length === 2
+        && !(d.acceptsDirectVirtual || d.acceptsDirectHomeVisit)) return false
+      if (dFilters.lga) {
+        const needle = place(dFilters.lga)
+        const hit = d.hospitals.some(h =>
+          place((h as { lga?: string | null }).lga) === needle || place(h.city) === needle)
+        if (!hit) return false
+      }
+      if (dFilters.withinKm != null && (_km == null || _km > dFilters.withinKm)) return false
+      return true
+    })
+    .sort((a, b) => {
+      // Only sorted by distance when distance was asked for; otherwise the list
+      // keeps the server's alphabetical order, which is what someone scanning
+      // for a name expects.
+      if (dFilters.withinKm == null) return 0
+      return (a._km ?? Infinity) - (b._km ?? Infinity)
+    })
+
   const mappable = results.filter(h => h.latitude != null && h.longitude != null)
   const mapCenter = coords
     ? { latitude: coords.latitude, longitude: coords.longitude }
@@ -116,7 +193,11 @@ export function SearchScreen({ navigation }: Props) {
       : { latitude: 6.5244, longitude: 3.3792 } // Lagos
 
   const showingHospitals = mode === 'hospitals'
-  const count = showingHospitals ? results.length : doctors.length
+  const count = showingHospitals ? results.length : doctorResults.length
+  const filters = showingHospitals ? hFilters : dFilters
+  const setFilters = showingHospitals ? setHFilters : setDFilters
+  const filterCount = activeFilterCount(filters)
+  const applied = describeFilters(filters, TOGGLE_LABELS)
   // The map only means something for hospitals: independent doctors carry no
   // coordinates, so a map of them is always empty.
   const mapping = showingHospitals && showMap
@@ -144,19 +225,38 @@ export function SearchScreen({ navigation }: Props) {
         options={[{ key: 'hospitals', label: 'Hospitals' }, { key: 'doctors', label: 'Doctors' }]}
       />
 
+      {/* The way in, plus what is applied. The old row held four single-choice
+          chips and could not express "open now AND accepts HMO", let alone a
+          specialty, an area and a distance. */}
       <ScrollView
         horizontal showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingVertical: 10 }}
+        contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'center' }}
         style={{ flexGrow: 0 }}>
-        {showingHospitals
-          ? HOSPITAL_CHIPS.map(c => (
-              <Chip key={c.key} label={c.label} on={hFilter === c.key}
-                onPress={() => { haptics.tap(); setHFilter(f => f === c.key ? null : c.key) }} />
-            ))
-          : DOCTOR_CHIPS.map(c => (
-              <Chip key={c.key} label={c.label} on={dFilter === c.key}
-                onPress={() => { haptics.tap(); setDFilter(f => f === c.key ? null : c.key) }} />
-            ))}
+        <Pressable
+          onPress={() => { haptics.tap(); setSheetOpen(true) }}
+          accessibilityRole="button"
+          accessibilityLabel={filterCount > 0 ? `Filters, ${filterCount} applied` : 'Filters'}
+          style={{
+            flexDirection: 'row', alignItems: 'center', gap: 6,
+            minHeight: 36, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1,
+            borderColor: filterCount > 0 ? t.q.primary : t.q.line,
+            backgroundColor: filterCount > 0 ? t.q.sel : 'transparent',
+          }}
+        >
+          <Ionicons name="options-outline" size={15} color={filterCount > 0 ? t.q.primary : t.q.ink70} />
+          <Text style={{ fontSize: 13.5, fontWeight: '600', color: filterCount > 0 ? t.q.primary : t.q.ink70 }}>
+            Filters
+          </Text>
+          {filterCount > 0 && <Mono size={11.5} weight="700" color={t.q.primary}>{filterCount}</Mono>}
+        </Pressable>
+
+        {applied.map(label => (
+          <Chip key={label} label={label} on onPress={() => { haptics.tap(); setSheetOpen(true) }} />
+        ))}
+        {filterCount > 0 && (
+          <Chip label="Clear" icon="close-outline"
+            onPress={() => { haptics.tap(); setFilters(EMPTY_FILTERS) }} />
+        )}
       </ScrollView>
 
       {mapping ? (
@@ -200,8 +300,8 @@ export function SearchScreen({ navigation }: Props) {
                   <Card>
                     <Empty icon="business-outline" title="No hospitals match that"
                       body={q.trim() ? `Nothing matches “${q.trim()}”.` : 'Try clearing the filter.'}
-                      action={hFilter ? 'Clear the filter' : undefined}
-                      onAction={() => setHFilter(null)} />
+                      action={filterCount > 0 ? 'Clear the filters' : undefined}
+                      onAction={() => setFilters(EMPTY_FILTERS)} />
                   </Card>
                 ) : (
                   <Card>
@@ -218,25 +318,47 @@ export function SearchScreen({ navigation }: Props) {
             )
           ) : docLoading ? (
             <ActivityIndicator color={t.q.primary} style={{ marginTop: 40 }} />
-          ) : doctors.length === 0 ? (
+          ) : doctorResults.length === 0 ? (
             <Card>
               <Empty icon="medkit-outline" title="No doctors match that"
-                body={q.trim() ? `Nothing matches “${q.trim()}”.` : 'Try a specialty instead, or clear the filter.'}
-                action={dFilter ? 'Clear the filter' : 'Browse by specialty'}
-                onAction={() => dFilter ? setDFilter(null) : navigation.navigate('SpecialtyBrowse')} />
+                body={filterCount > 0
+                  ? 'Nothing fits every filter. Widening the distance or the area usually helps most.'
+                  : q.trim() ? `Nothing matches “${q.trim()}”.` : 'Try a specialty instead.'}
+                action={filterCount > 0 ? 'Clear the filters' : 'Browse by specialty'}
+                onAction={() => filterCount > 0
+                  ? setFilters(EMPTY_FILTERS)
+                  : navigation.navigate('SpecialtyBrowse')} />
             </Card>
           ) : (
             <Card>
-              {doctors.map((d, i) => (
+              {doctorResults.map(({ d, _km }, i) => (
                 <View key={d.userId}>
                   {i > 0 && <Hair />}
-                  <DoctorListItem doctor={d}
+                  <DoctorListItem
+                    doctor={d}
+                    distanceKm={_km ?? undefined}
                     onPress={() => { haptics.tap(); navigation.navigate('DoctorProfile', { userId: d.userId }) }} />
                 </View>
               ))}
             </Card>
           )}
         </Body>
+      )}
+
+      {sheetOpen && (
+        <SearchFilterSheet
+          title={showingHospitals ? 'Find a hospital' : 'Find a doctor'}
+          value={filters}
+          onApply={setFilters}
+          onClose={() => setSheetOpen(false)}
+          // Specialty narrows doctors. For a hospital it is a property of the
+          // doctors inside it, and "Browse by specialty" already exists above
+          // the list as its own route.
+          showSpecialty={!showingHospitals}
+          toggles={showingHospitals ? HOSPITAL_TOGGLES : DOCTOR_TOGGLES}
+          hasCoords={!!coords}
+          onRequestLocation={request}
+        />
       )}
     </Screen>
   )

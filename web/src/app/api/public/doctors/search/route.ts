@@ -21,12 +21,21 @@ export async function GET(req: NextRequest) {
   const q = searchParams.get('q')?.trim() ?? ''
   const specialtyId = searchParams.get('specialtyId')
   const visitType = searchParams.get('visitType') // 'virtual' | 'home_visit' | null (no direct-booking filter)
+  // Where the doctor practises, which for a doctor means where their
+  // hospital(s) are -- a doctor row carries no address of its own. Compared
+  // case-insensitively because these are free-text columns filled in by
+  // whoever registered the hospital: "Lagos", "lagos" and "LAGOS" all occur.
+  const state = searchParams.get('state')?.trim().toLowerCase() || null
+  const city = searchParams.get('city')?.trim().toLowerCase() || null
 
   let query = db
     .from('doctors')
     .select(
       'user_id, full_name, title, level, avatar_url, avg_rating, review_count, ' +
-      'hospital:hospitals!doctors_hospital_id_fkey(id, name), ' +
+      // city/state/coords so the client can filter by area and sort by
+      // distance. A doctor has no location of their own: theirs is wherever
+      // they practise, so it comes from the hospital and there may be several.
+      'hospital:hospitals!doctors_hospital_id_fkey(id, name, city, state, latitude, longitude), ' +
       'specialty:specialties!doctors_specialty_id_fkey(name, icon)',
     )
     .eq('is_active', true)
@@ -56,7 +65,16 @@ export async function GET(req: NextRequest) {
   // One entry per doctor identity -- hospitals aggregated, not one row per link.
   const byUser = new Map<string, any>()
   for (const r of (rows ?? []) as any[]) {
-    const hospitalEntry = r.hospital ? { id: r.hospital.id, name: r.hospital.name } : null
+    const hospitalEntry = r.hospital
+      ? {
+          id: r.hospital.id,
+          name: r.hospital.name,
+          city: r.hospital.city ?? null,
+          state: r.hospital.state ?? null,
+          latitude: r.hospital.latitude ?? null,
+          longitude: r.hospital.longitude ?? null,
+        }
+      : null
     const existing = byUser.get(r.user_id)
     if (existing) {
       if (hospitalEntry && !existing.hospitals.some((h: any) => h.id === hospitalEntry.id)) {
@@ -101,6 +119,17 @@ export async function GET(req: NextRequest) {
 
   if (visitType === 'virtual') doctors = doctors.filter(d => d.acceptsDirectVirtual)
   else if (visitType === 'home_visit') doctors = doctors.filter(d => d.acceptsDirectHomeVisit)
+
+  // ANY of their hospitals matching is a match: a doctor who practises in both
+  // Lagos and Ogun should appear under either, not neither.
+  if (state) {
+    doctors = doctors.filter(d =>
+      d.hospitals.some((h: { state: string | null }) => h.state?.trim().toLowerCase() === state))
+  }
+  if (city) {
+    doctors = doctors.filter(d =>
+      d.hospitals.some((h: { city: string | null }) => h.city?.trim().toLowerCase() === city))
+  }
 
   if (q) {
     const needle = q.toLowerCase()
