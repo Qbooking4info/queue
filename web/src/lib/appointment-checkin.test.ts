@@ -44,6 +44,21 @@ describe('checkInAppointment — approval gate', () => {
     expect(db.updates).toEqual([])
   })
 
+  // The regression this guard was added for. 20261124000001 introduced
+  // 'expired' for an approval nobody ever decided, and its nightly cron sets it
+  // on a booking whose date went by while status is still 'pending'. 'pending'
+  // is a checked-in-able status, so an undecided booking became QUEUEABLE at
+  // the moment it expired -- and expired is terminal, so no approval step was
+  // left to catch it.
+  it('refuses a booking whose approval expired undecided', async () => {
+    appt.current = { status: 'pending', approval_status: 'expired' }
+    const res = await run()
+    expect(res.ok).toBe(false)
+    expect(db.updates).toEqual([])
+    // The desk needs to know what to do instead, not just that it failed.
+    expect(res.ok === false && res.error).toMatch(/walk-in|reschedule/i)
+  })
+
   for (const approval of ['approved', 'auto_approved']) {
     it(`checks in an ${approval} booking and dates it today`, async () => {
       appt.current = { status: 'confirmed', approval_status: approval }

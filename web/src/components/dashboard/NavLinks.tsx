@@ -41,8 +41,8 @@ export function NavLinks({ role }: { role: string }) {
           <Link key={item.href} href={item.href}
             className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-all ${
               isActive
-                ? 'text-green-400 bg-green-500/10'
-                : 'text-[#7A9089] hover:text-white hover:bg-white/5'
+                ? 'text-[var(--success)] bg-[var(--success-bg)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--foreground)] hover:bg-[var(--row-alt)]'
             }`}>
             <Icon size={16} strokeWidth={isActive ? 2.5 : 2} />
             <span>{item.label}</span>

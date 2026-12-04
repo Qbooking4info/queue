@@ -42,7 +42,15 @@ export function LocumJobScreen({ navigation, route }: Props) {
     if (res.ok) {
       setJob(res.job)
       setIsPoster(res.isPoster)
-      setResponses(res.responses ?? [])
+      /**
+       * Cheapest first, then whoever replied soonest -- the order the handoff
+       * labels on this screen, and the order a poster reads the list in anyway.
+       * Sorted here rather than trusted from the server: the ordering is a
+       * promise the heading makes, so it has to be true of what is drawn.
+       */
+      setResponses([...(res.responses ?? [])].sort((a, b) =>
+        a.effectiveRate - b.effectiveRate ||
+        Date.parse(a.createdAt) - Date.parse(b.createdAt)))
       setMine(res.myResponse ?? null)
     }
     setLoading(false)
@@ -202,7 +210,7 @@ export function LocumJobScreen({ navigation, route }: Props) {
           {/* ── Poster's side ── */}
           {isPoster && (
             <>
-              <SectionHead title={`Replies · ${responses.length}`} />
+              <SectionHead title="Replies" meta={responses.length > 1 ? 'Cheapest first' : undefined} />
               {responses.length === 0 ? (
                 <Card>
                   <Empty icon="people-outline" title="Nobody has replied yet"
@@ -210,6 +218,16 @@ export function LocumJobScreen({ navigation, route }: Props) {
                 </Card>
               ) : (
                 <>
+                  {/* Said once, above the list, rather than on each card: the
+                      consequence of the button is the same every time, and a
+                      poster should know a reply carries someone's phone number
+                      before they go looking for the cheapest one. */}
+                  <View style={{ paddingHorizontal: 18, paddingBottom: 2 }}>
+                    <Text style={{ fontSize: 12.5, lineHeight: 17, color: t.q.ink60 }}>
+                      Cheapest first, then whoever replied soonest. Selecting a doctor shares their phone
+                      number with you — and tells them they have the shift.
+                    </Text>
+                  </View>
                   {responses.map(r => (
                     <Card key={r.id} style={{ marginTop: 12 }}>
                       <Row

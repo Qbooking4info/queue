@@ -1,0 +1,368 @@
+/**
+ * SUPERSEDED by the 2026-11-30 handoff. Nothing renders this any more.
+ *
+ * It solved a real problem -- on a scrolling page of white cards, the one thing
+ * most people opened the app for had no more presence than the hospital list
+ * below it -- by inverting the whole tile onto the mark's dark teal. The new
+ * handoff solves the same problem more cheaply: an ordinary white card, moved to
+ * the top of the page, with a tinted strip carrying only the two numbers that
+ * change (see `QueueStrip` in kit.tsx). That keeps the card a card, needs no
+ * inverted twin of every status colour, and drops the horizontal carousel --
+ * which hid the care plan on a second page nobody swiped to.
+ *
+ * Kept, not deleted, because the inversion work and the carousel are the only
+ * ones of their kind in the kit and would be expensive to rebuild if the dark
+ * tile comes back. Safe to delete along with __tests__/priority-tile.test.tsx
+ * once it is clear it is not wanted.
+ *
+ * ── Original note ───────────────────────────────────────────────────────────
+ *
+ * The patient's priority tile, and the carousel it rides in.
+ *
+ * Why this exists as its own component rather than a `style` on Card: it
+ * inverts. Every other surface in the kit draws near-black ink on white, reads
+ * its colours from `theme.q`, and would be illegible on a saturated teal
+ * ground -- Pill's flat tints, CardLabel's ink60 and CardAction's teal label
+ * all disappear. Adding an `onDark` flag to nine components to serve one tile
+ * would have spread the inversion across the whole kit; keeping it here keeps
+ * it in one file, and the file is small because the tile is one shape.
+ *
+ * House rules this keeps from kit.tsx: no card inside a card (the divisions
+ * here are hairlines, never nested surfaces), one pill, tabular figures, and
+ * press feedback as a ground tint and nothing else.
+ */
+import { Children, useRef, useState, type ReactNode } from 'react'
+import {
+  View, Pressable, ScrollView,
+  type StyleProp, type ViewStyle,
+} from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { Text } from '../ui/Typography'
+import { useTheme } from '../../contexts/ThemeContext'
+import { priorityTile, type PriorityTokens } from '../../theme/queueTokens'
+import { MONO, NUMS } from './kit'
+
+/** The tile's own inverted palette, chosen by which half of the pair we are on. */
+export function usePriorityTokens(): PriorityTokens {
+  const { theme: t } = useTheme()
+  return priorityTile[t.isDark ? 'dark' : 'light']
+}
+
+/**
+ * The initials disc at the head of the tile.
+ *
+ * kit's `Initials` cannot be reused here: it draws its letters in `q.ink`,
+ * which on the light palette is near-black and illegible on this ground. Same
+ * shape, inverted ink.
+ */
+export function PriorityAvatar({ name, size = 44 }: { name?: string | null; size?: number }) {
+  const p = usePriorityTokens()
+  const text = (name ?? '?').replace(/^Dr\.?\s*/i, '').split(/\s+/)
+    .map(part => part[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || '?'
+  return (
+    <View style={{
+      width: size, height: size, borderRadius: size / 2, flexShrink: 0,
+      backgroundColor: p.pillBg, borderWidth: 1, borderColor: p.line,
+      alignItems: 'center', justifyContent: 'center',
+    }}>
+      <Text style={{ fontSize: Math.round(size * 0.34), fontWeight: '700', color: p.ink }}>{text}</Text>
+    </View>
+  )
+}
+
+export interface PriorityFigure {
+  label: string
+  value: string | number
+  unit?: string
+  note?: string
+  /** The one figure the patient reads from across a waiting room. At most one. */
+  hero?: boolean
+  /** Drawn in the mint rather than the tile's ink. For the number that is
+   *  someone else's -- "now serving" -- so it cannot be read as theirs. */
+  accent?: boolean
+}
+
+export interface PriorityAction { label: string; onPress: () => void }
+
+export function PriorityTile({
+  label, badge, title, sub, leading, pill, meta, figures, note, noteIcon, actions,
+  onPress, accessibilityLabel, style,
+}: {
+  /** The uppercase eyebrow naming what this tile is about right now. */
+  label: string
+  /** Top-right counter, e.g. "1 of 2" when the carousel has more pages. */
+  badge?: string
+  title: string
+  sub?: string | null
+  /** An avatar or glyph at the head of the title block. */
+  leading?: ReactNode
+  pill?: { label: string; urgent?: boolean }
+  /** Monospaced facts under the title -- a day, a time, a reference. Falsy entries drop out. */
+  meta?: (string | null | undefined | false)[]
+  figures?: PriorityFigure[]
+  note?: string | null
+  noteIcon?: React.ComponentProps<typeof Ionicons>['name']
+  actions?: PriorityAction[]
+  onPress?: () => void
+  accessibilityLabel?: string
+  style?: StyleProp<ViewStyle>
+}) {
+  const p = usePriorityTokens()
+  const chips = (meta ?? []).filter(Boolean) as string[]
+  const hero = figures?.find(f => f.hero)
+  const rest = (figures ?? []).filter(f => !f.hero)
+
+  const head = (
+    <View style={{ padding: 16, gap: 10 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Text style={{
+          flex: 1, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.58,
+          textTransform: 'uppercase', color: p.accent,
+        }}>
+          {label}
+        </Text>
+        {!!badge && (
+          <Text style={[{ fontSize: 11, fontWeight: '700', color: p.ink60, fontFamily: MONO }, NUMS]}>
+            {badge}
+          </Text>
+        )}
+      </View>
+
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        {leading}
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text numberOfLines={2} style={{
+            fontSize: 19, lineHeight: 24, fontWeight: '800', letterSpacing: -0.38, color: p.ink,
+          }}>
+            {title}
+          </Text>
+          {!!sub && (
+            <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, color: p.ink70 }}>{sub}</Text>
+          )}
+        </View>
+        {!!pill && (
+          <View style={{
+            backgroundColor: pill.urgent ? p.urgentBg : p.pillBg,
+            paddingHorizontal: 9, paddingVertical: 4, borderRadius: 7, flexShrink: 0,
+          }}>
+            <Text numberOfLines={1} style={{
+              fontSize: 10.5, fontWeight: '700', letterSpacing: 0.42, textTransform: 'uppercase',
+              color: pill.urgent ? p.urgentInk : p.pillInk,
+            }}>
+              {pill.label}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      {chips.length > 0 && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
+          {chips.map((c, i) => (
+            <Text key={i} style={[{
+              fontSize: 12.5, fontWeight: '600', fontFamily: MONO,
+              color: i === 0 ? p.ink : p.ink60,
+            }, NUMS]}>
+              {c}
+            </Text>
+          ))}
+        </View>
+      )}
+    </View>
+  )
+
+  return (
+    <View style={[{
+      backgroundColor: p.bg, borderRadius: 18, overflow: 'hidden', flex: 1,
+      // No shadow: this would be the only shadow on the page, and the ground is
+      // already doing the lifting. The edge stays flat on purpose.
+    }, style]}>
+      {onPress ? (
+        <Pressable
+          onPress={onPress}
+          accessibilityRole="button"
+          accessibilityLabel={accessibilityLabel ?? [label, title, sub, pill?.label].filter(Boolean).join('. ')}
+          style={({ pressed }) => pressed ? { backgroundColor: p.pressed } : null}>
+          {head}
+        </Pressable>
+      ) : head}
+
+      {(hero || rest.length > 0) && (
+        <>
+          <View style={{ height: 1, backgroundColor: p.line }} />
+          <View style={{ flexDirection: 'row', alignItems: 'stretch' }}>
+            {hero && (
+              <View style={{ paddingHorizontal: 16, paddingVertical: 12, flexShrink: 0 }}>
+                <Text style={{ fontSize: 11, fontWeight: '600', color: p.ink60 }}>{hero.label}</Text>
+                <Text accessibilityLiveRegion="polite" style={[{
+                  fontSize: 46, lineHeight: 52, fontWeight: '800', letterSpacing: -1.8, color: p.ink,
+                }, NUMS]}>
+                  {hero.value}
+                </Text>
+                {!!hero.note && (
+                  <Text style={{ fontSize: 11, lineHeight: 14, color: p.ink60 }}>{hero.note}</Text>
+                )}
+              </View>
+            )}
+            {rest.map((f, i) => (
+              <View key={f.label} style={{
+                flex: 1, minWidth: 0, paddingHorizontal: 12, paddingVertical: 12,
+                borderLeftWidth: i === 0 && !hero ? 0 : 1, borderLeftColor: p.line,
+                justifyContent: 'center',
+              }}>
+                <Text numberOfLines={1} style={{ fontSize: 11, fontWeight: '600', color: p.ink60 }}>
+                  {f.label}
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', marginTop: 3 }}>
+                  <Text numberOfLines={1} style={[{
+                    fontSize: 21, fontWeight: '700', letterSpacing: -0.42,
+                    color: f.accent ? p.accent : p.ink,
+                  }, NUMS]}>
+                    {f.value}
+                  </Text>
+                  {!!f.unit && (
+                    <Text style={{ fontSize: 11, fontWeight: '600', color: p.ink60, marginLeft: 3 }}>{f.unit}</Text>
+                  )}
+                </View>
+                {!!f.note && (
+                  <Text numberOfLines={2} style={{ fontSize: 10.5, lineHeight: 13, color: p.ink60, marginTop: 2 }}>
+                    {f.note}
+                  </Text>
+                )}
+              </View>
+            ))}
+          </View>
+        </>
+      )}
+
+      {!!note && (
+        <>
+          <View style={{ height: 1, backgroundColor: p.line }} />
+          <View style={{ flexDirection: 'row', gap: 9, paddingHorizontal: 16, paddingVertical: 11 }}>
+            <Ionicons name={noteIcon ?? 'information-circle-outline'} size={16} color={p.accent}
+              style={{ marginTop: 1 }} />
+            <Text style={{ flex: 1, fontSize: 12.5, lineHeight: 17, color: p.ink70 }}>{note}</Text>
+          </View>
+        </>
+      )}
+
+      {!!actions?.length && (
+        <>
+          <View style={{ height: 1, backgroundColor: p.line }} />
+          <View style={{ flexDirection: 'row' }}>
+            {actions.map((a, i) => (
+              <Pressable
+                key={a.label}
+                onPress={a.onPress}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  {
+                    flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center',
+                    borderLeftWidth: i === 0 ? 0 : 1, borderLeftColor: p.line,
+                  },
+                  pressed && { backgroundColor: p.pressed },
+                ]}>
+                <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '800', color: p.ink }}>
+                  {a.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </>
+      )}
+    </View>
+  )
+}
+
+/**
+ * The swipeable stack the tile sits in: the appointment first, then whatever
+ * else the patient is in the middle of.
+ *
+ * Order is the whole point. People open this app because of a visit far more
+ * often than because of a care plan, so the appointment is never anywhere but
+ * page one -- the carousel exists to stop the second thing competing for that
+ * slot, not to shuffle them.
+ *
+ * Paging is measured rather than read off Dimensions: this runs on web too,
+ * where the window can be resized and a rotation is not the only way a width
+ * changes. Until the first measurement lands, page one renders alone at full
+ * width, which is what the patient would be looking at anyway -- so there is no
+ * flash of a half-laid-out row.
+ *
+ * Pages are stretched to the tallest of them by the horizontal ScrollView's
+ * default cross-axis stretch, which is why PriorityTile carries `flex: 1`:
+ * without it the teal ground would stop short on the shorter page and the
+ * carousel would look broken mid-swipe.
+ */
+export function PriorityCarousel({ children, label = 'What you are in the middle of' }: {
+  children: ReactNode
+  label?: string
+}) {
+  const p = usePriorityTokens()
+  const { theme: t } = useTheme()
+  const pages = Children.toArray(children).filter(Boolean)
+  const [w, setW] = useState(0)
+  const [at, setAt] = useState(0)
+  const ref = useRef<ScrollView>(null)
+
+  if (pages.length === 0) return null
+  if (pages.length === 1) return <View style={{ paddingHorizontal: 16 }}>{pages[0]}</View>
+
+  const index = Math.min(at, pages.length - 1)
+
+  return (
+    <View onLayout={e => setW(Math.round(e.nativeEvent.layout.width))}>
+      {w === 0 ? (
+        <View style={{ paddingHorizontal: 16 }}>{pages[0]}</View>
+      ) : (
+        <ScrollView
+          ref={ref}
+          horizontal
+          pagingEnabled
+          // snapToInterval as well as pagingEnabled: paging alone does not snap
+          // reliably on web, where this is an ordinary scroll container rather
+          // than a native pager.
+          snapToInterval={w}
+          snapToAlignment="start"
+          disableIntervalMomentum
+          decelerationRate="fast"
+          showsHorizontalScrollIndicator={false}
+          onMomentumScrollEnd={e => setAt(Math.round(e.nativeEvent.contentOffset.x / w))}
+          // Momentum never fires for a slow drag-and-release, so without this
+          // second source the dots would sit on page one while page two is on
+          // screen -- a worse lie than having no dots.
+          onScrollEndDrag={e => setAt(Math.round(e.nativeEvent.contentOffset.x / w))}
+          scrollEventThrottle={16}
+          accessibilityLabel={label}>
+          {pages.map((page, i) => (
+            <View key={i} style={{ width: w, paddingHorizontal: 16 }}>{page}</View>
+          ))}
+        </ScrollView>
+      )}
+
+      {/* Only once the width is known. Before that there is no scroller to
+          scroll, so a dot would be a control that silently does nothing and
+          then disagrees with what is on screen. */}
+      {w > 0 && (
+      <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, paddingTop: 10 }}>
+        {pages.map((_, i) => (
+          <Pressable
+            key={i}
+            onPress={() => { setAt(i); ref.current?.scrollTo({ x: i * w, animated: true }) }}
+            accessibilityRole="button"
+            accessibilityLabel={`Show ${i + 1} of ${pages.length}`}
+            accessibilityState={{ selected: i === index }}
+            hitSlop={10}>
+            <View style={{
+              width: i === index ? 18 : 6, height: 6, borderRadius: 3,
+              // ink60, not the hairline token: a dot is a control the patient
+              // has to be able to find, and `line` at 9% alpha is invisible
+              // against the page ground it sits on.
+              backgroundColor: i === index ? (t.isDark ? p.accent : t.q.primary) : t.q.ink60,
+            }} />
+          </Pressable>
+        ))}
+      </View>
+      )}
+    </View>
+  )
+}

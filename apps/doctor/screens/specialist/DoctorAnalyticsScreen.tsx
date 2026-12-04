@@ -12,7 +12,7 @@ import { getMyDoctorAnalytics, type DoctorAnalyticsStats } from '@queue/shared/l
 import { CalendarPicker } from '@queue/shared/components/CalendarPicker'
 import {
   Screen, AppBar, Body, Card, CardLabel, Hair, SectionHead, Stat, StatStrip,
-  Btn, Notice, Mono, Empty,
+  Btn, Notice, Mono, Empty, NUMS,
 } from '@queue/shared/components/q'
 
 type PeriodMode = 'today' | 'week' | 'month' | 'year' | 'date' | 'pickedMonth'
@@ -22,7 +22,7 @@ const EMPTY_STATS: DoctorAnalyticsStats = {
   total: 0, completed: 0, cancelled: 0, noShow: 0, open: 0, uniquePatients: 0,
   byType: { inPerson: 0, virtual: 0, homeVisit: 0 },
   avgWaitMinutes: null, avgConsultMinutes: null,
-  rating: { avg: null, count: 0 }, monthly: [],
+  rating: { avg: null, count: 0 }, monthly: [], daily: [],
 }
 
 function fmtMinutes(m: number | null): string {
@@ -245,6 +245,55 @@ export function DoctorAnalyticsScreen({ navigation }: Props) {
                           <Mono size={12} color={t.q.ink60}>{typeSum > 0 ? Math.round(tp.count / typeTotal * 100) : 0}%</Mono>
                         </View>
                       ))}
+                    </View>
+                  </Card>
+                </>
+              )}
+
+              {/* Visits per day, as the handoff draws it. It sits above the
+                  monthly chart because it is the one a doctor can act on: the
+                  shape of this fortnight is what tells them whether Friday
+                  clinic is worth running. A day with no visits keeps its
+                  column, drawn as the 2px stub `Math.max` leaves -- closing
+                  the gap would smooth away the very thing being looked for. */}
+              {stats.daily.length > 0 && (
+                <>
+                  <SectionHead title="Visits per day" />
+                  <Card>
+                    <View style={{ padding: 14 }}>
+                      <CardLabel>Last {stats.daily.length} days</CardLabel>
+                      {(() => {
+                        const maxV = Math.max(...stats.daily.map(d => d.count), 1)
+                        const todayKey = (() => {
+                          const n = new Date()
+                          const p2 = (x: number) => String(x).padStart(2, '0')
+                          return `${n.getFullYear()}-${p2(n.getMonth() + 1)}-${p2(n.getDate())}`
+                        })()
+                        return (
+                          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 4, height: 118, marginTop: 12 }}>
+                            {stats.daily.map(d => {
+                              const day = new Date(d.date + 'T00:00:00')
+                              const h = Math.max((d.count / maxV) * 86, 2)
+                              const isToday = d.date === todayKey
+                              return (
+                                <View key={d.date} style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 4 }}>
+                                  <Text style={[{ fontSize: 10, fontWeight: '700', color: d.count ? t.q.ink60 : 'transparent' }, NUMS]}>
+                                    {d.count}
+                                  </Text>
+                                  <View style={{ width: '100%', height: h, borderRadius: 3, backgroundColor: isToday ? t.q.primary : d.count ? t.q.primary + '66' : t.q.muted }} />
+                                  {/* One letter, from the device's own locale --
+                                      a hand-written "MTWTFSS" is wrong in Hausa
+                                      and in any week that does not start on
+                                      Monday. */}
+                                  <Text style={{ fontSize: 10, color: isToday ? t.q.ink : t.q.ink60 }}>
+                                    {day.toLocaleDateString(undefined, { weekday: 'narrow' })}
+                                  </Text>
+                                </View>
+                              )
+                            })}
+                          </View>
+                        )
+                      })()}
                     </View>
                   </Card>
                 </>

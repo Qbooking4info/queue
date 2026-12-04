@@ -174,13 +174,13 @@ function WalkInModal({
         <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 14 }}>
           {done ? (
             <div style={{ textAlign: 'center', padding: '16px 0' }}>
-              <CheckCircle2 size={40} style={{ opacity: 0.8, display: 'block', margin: '0 auto 12px', color: '#22c55e' }} />
+              <CheckCircle2 size={40} style={{ opacity: 0.8, display: 'block', margin: '0 auto 12px', color: 'var(--success)' }} />
               <div style={{ fontSize: 17, fontWeight: 800, color: C.text, marginBottom: 6 }}>Booking Created</div>
               <div style={{ fontSize: 14, color: C.textSub, marginBottom: 4 }}>Reference:</div>
               <div style={{ fontSize: 18, fontWeight: 800, color: C.accent, fontFamily: 'monospace' }}>{done}</div>
               <button onClick={onClose}
                 style={{ marginTop: 20, padding: '10px 32px', borderRadius: 10, background: C.accent,
-                  color: C.id === 'forest' ? '#061208' : '#fff', border: 'none',
+                  color: 'var(--on-accent)', border: 'none',
                   fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
                 Done
               </button>
@@ -209,7 +209,7 @@ function WalkInModal({
                     <button onClick={searchByPatientNumber} disabled={!patientNumber.trim() || searching}
                       style={{ padding: '10px 16px', borderRadius: 10, border: 'none',
                         background: patientNumber.trim() ? C.accent : C.bgAlt,
-                        color: patientNumber.trim() ? (C.id === 'forest' ? '#061208' : '#fff') : C.textMuted,
+                        color: patientNumber.trim() ? ('var(--on-accent)') : C.textMuted,
                         fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
                       {searching ? '…' : 'Look up'}
                     </button>
@@ -275,7 +275,7 @@ function WalkInModal({
                 <label style={lbl}>
                   Assign Doctor (optional)
                   {clinicId && availableDoctors.length === 0 && (
-                    <span style={{ color: '#f07070', fontWeight: 400, marginLeft: 6, textTransform: 'none' }}>
+                    <span style={{ color: 'var(--danger)', fontWeight: 400, marginLeft: 6, textTransform: 'none' }}>
                       — no doctors in this clinic
                     </span>
                   )}
@@ -296,8 +296,8 @@ function WalkInModal({
                   placeholder="e.g. Fever and headache" style={inputStyle} />
               </div>
               {error && (
-                <div style={{ background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-                  borderRadius: 10, padding: '10px 14px', fontSize: 12, color: '#f07070',
+                <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+                  borderRadius: 10, padding: '10px 14px', fontSize: 12, color: 'var(--danger)',
                   display: 'flex', alignItems: 'center', gap: 6 }}>
                   <AlertTriangle size={14} /> {error}
                 </div>
@@ -388,7 +388,7 @@ function AssignDoctorModal({
                 background: selected === d.id ? C.accentLight : C.bgAlt }}>
               <div style={{ width: 34, height: 34, borderRadius: 8, background: docColor(d.full_name),
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: 10, fontWeight: 700, color: '#a0e8c0', flexShrink: 0 }}>
+                fontSize: 10, fontWeight: 700, color: 'var(--success)', flexShrink: 0 }}>
                 {d.avatar}
               </div>
               <div style={{ flex: 1 }}>
@@ -402,8 +402,8 @@ function AssignDoctorModal({
           ))}
         </div>
         {error && (
-          <div style={{ margin: '0 22px 14px', background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-            borderRadius: 10, padding: '10px 14px', fontSize: 12, color: '#f07070',
+          <div style={{ margin: '0 22px 14px', background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+            borderRadius: 10, padding: '10px 14px', fontSize: 12, color: 'var(--danger)',
             display: 'flex', alignItems: 'center', gap: 6 }}>
             <AlertTriangle size={14} /> {error}
           </div>
@@ -546,7 +546,7 @@ function RescheduleModal({
         <textarea id="resched-reason" value={reason} onChange={e => setReason(e.target.value)}
           placeholder="Tell the patient why…" rows={2}
           style={{ ...field, resize: 'vertical' }} />
-        {!!error && <div style={{ fontSize: 12, color: '#f07070', marginTop: 10 }}>{error}</div>}
+        {!!error && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 10 }}>{error}</div>}
         <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
           <Button onClick={onClose} variant="outline" style={{ flex: 1 }}>Cancel</Button>
           <Button onClick={handleReschedule} loading={saving} disabled={!date || !startTime} style={{ flex: 1 }}>
@@ -631,7 +631,7 @@ function DetailPanel({
           {appt.no_show_at && appt.reschedule_deadline && (
             <div style={{ background: 'rgba(85,167,235,0.1)', border: '1px solid rgba(85,167,235,0.25)',
               borderRadius: 10, padding: '10px 14px', fontSize: 12 }}>
-              <div style={{ color: '#55A7EB', fontWeight: 700, marginBottom: 4 }}>No-Show recorded</div>
+              <div style={{ color: 'var(--info)', fontWeight: 700, marginBottom: 4 }}>No-Show recorded</div>
               <div style={{ color: C.textSub }}>
                 Patient has until {new Date(appt.reschedule_deadline).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })} to reschedule for free (48-hr window).
               </div>
@@ -770,11 +770,23 @@ export default function AppointmentsPage() {
     return `${h}h ${m % 60}m`
   }
 
+  // A decision can still be made on this booking. approval_status alone used to
+  // decide it, which kept offering bookings that had already been cancelled or
+  // missed -- the approve button then failed, and the count never moved. Those
+  // are closed out as 'expired' in the database now; this keeps the page right
+  // in between the nightly sweeps.
+  const LIVE_FOR_APPROVAL = ['pending', 'confirmed', 'checked_in', 'in_progress']
+  const todayStr = new Date().toLocaleDateString('en-CA')
+  const awaitingDecision = (a: { approval_status?: string | null; status: string; appointment_date: string }) =>
+    a.approval_status === 'pending_approval'
+    && LIVE_FOR_APPROVAL.includes(a.status)
+    && a.appointment_date >= todayStr
+
   const filtered = appts.filter(a => {
     const mf = filter === 'all'
       ? true
       : filter === 'pending_review'
-        ? a.approval_status === 'pending_approval'
+        ? awaitingDecision(a)
         : a.status === filter
     const ms = !search.trim() ||
       a.patient_name.toLowerCase().includes(search.toLowerCase()) ||
@@ -784,7 +796,7 @@ export default function AppointmentsPage() {
     return mf && ms
   })
 
-  const pendingApproval = appts.filter(a => a.approval_status === 'pending_approval').length
+  const pendingApproval = appts.filter(awaitingDecision).length
 
   return (
     <div>
@@ -847,7 +859,7 @@ export default function AppointmentsPage() {
         </div>
         <div className="appt-header-btns">
           <button onClick={load}
-            style={{ background: C.accent, color: C.id === 'forest' ? '#061208' : '#fff',
+            style={{ background: C.accent, color: 'var(--on-accent)',
               border: 'none', borderRadius: 10, padding: '10px 18px', ...T.body, fontWeight: 700, cursor: 'pointer',
               transition: 'opacity 0.15s', display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}
             onMouseEnter={e => (e.currentTarget.style.opacity = '0.8')}
@@ -893,12 +905,12 @@ export default function AppointmentsPage() {
       </div>
 
       {actionError && (
-        <div style={{ background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-          borderRadius: 10, padding: '10px 14px', fontSize: 12, color: '#f07070',
+        <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+          borderRadius: 10, padding: '10px 14px', fontSize: 12, color: 'var(--danger)',
           marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{display:'flex',alignItems:'center',gap:4}}><svg width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2'><path d='M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z'/><line x1='12' y1='9' x2='12' y2='13'/><line x1='12' y1='17' x2='12.01' y2='17'/></svg>{actionError}</span>
           <button onClick={() => setActionError('')} aria-label="Close"
-            style={{ background: 'none', border: 'none', color: '#f07070', cursor: 'pointer', fontSize: 14, display: 'flex', alignItems: 'center' }}>
+            style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', fontSize: 14, display: 'flex', alignItems: 'center' }}>
             <X size={14} />
           </button>
         </div>
@@ -952,7 +964,7 @@ export default function AppointmentsPage() {
               // Assign/reassign only at check-in — that's the first point staff know who's
               // actually on duty right now, and queue_position is computed per-doctor here too.
               const canAssignDoctor = !isDoctor && a.status === 'checked_in'
-              const needsApproval = a.approval_status === 'pending_approval'
+              const needsApproval = awaitingDecision(a)
               const isEmergency = a.urgency === 'emergency'
               return (
                 <tr key={a.id} style={{ borderBottom: `1px solid ${C.border}`,
@@ -992,7 +1004,7 @@ export default function AppointmentsPage() {
                       <div style={{ width: 26, height: 26, borderRadius: 6,
                         background: docColor(a.doctor_name),
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        fontSize: 8, fontWeight: 700, color: '#a0e8c0', flexShrink: 0 }}>
+                        fontSize: 8, fontWeight: 700, color: 'var(--success)', flexShrink: 0 }}>
                         {a.doctor_name.split(' ').slice(-1)[0].slice(0, 2).toUpperCase()}
                       </div>
                       <div>
@@ -1075,11 +1087,11 @@ export default function AppointmentsPage() {
                         {!isDoctor && needsApproval && (
                           <>
                             <button onClick={() => handleApprove(a)} disabled={isPending}
-                              style={{ ...btnBase, fontWeight: 700, border: '1px solid rgba(15,118,110,0.3)', background: 'rgba(15,118,110,0.1)', color: '#0F766E' }}>
+                              style={{ ...btnBase, fontWeight: 700, border: '1px solid var(--accent-border)', background: 'var(--accent-muted)', color: 'var(--accent)' }}>
                               {isPending ? '…' : 'Approve'}
                             </button>
                             <button onClick={() => setRejectAppt(a)} disabled={isPending}
-                              style={{ ...btnBase, fontWeight: 700, border: '1px solid rgba(220,60,60,0.3)', background: 'rgba(220,60,60,0.08)', color: '#f07070' }}>
+                              style={{ ...btnBase, fontWeight: 700, border: '1px solid var(--danger-border)', background: 'var(--danger-bg)', color: 'var(--danger)' }}>
                               Reject
                             </button>
                             <button onClick={() => setReschedAppt(a)} disabled={isPending}
@@ -1108,21 +1120,21 @@ export default function AppointmentsPage() {
                         {/* Start Consultation */}
                         {a.status === 'checked_in' && (
                           <button onClick={() => handleStartConsult(a)} disabled={isPending}
-                            style={{ ...btnBase, fontWeight: 700, border: '1px solid rgba(85,167,235,0.3)', background: 'rgba(85,167,235,0.1)', color: '#55A7EB' }}>
+                            style={{ ...btnBase, fontWeight: 700, border: '1px solid rgba(85,167,235,0.3)', background: 'rgba(85,167,235,0.1)', color: 'var(--info)' }}>
                             {isPending ? '…' : '▶ Start'}
                           </button>
                         )}
                         {/* End Consultation */}
                         {a.status === 'in_progress' && (
                           <button onClick={() => handleEndConsult(a)} disabled={isPending}
-                            style={{ ...btnBase, fontWeight: 700, border: '1px solid rgba(15,118,110,0.3)', background: 'rgba(15,118,110,0.1)', color: '#0F766E' }}>
+                            style={{ ...btnBase, fontWeight: 700, border: '1px solid var(--accent-border)', background: 'var(--accent-muted)', color: 'var(--accent)' }}>
                             {isPending ? '…' : '■ End'}
                           </button>
                         )}
                         {/* No-Show */}
                         {['confirmed','checked_in'].includes(a.status) && (
                           <button onClick={() => handleNoShow(a)} disabled={isPending}
-                            style={{ ...btnBase, border: '1px solid rgba(85,167,235,0.3)', background: 'rgba(85,167,235,0.08)', color: '#55A7EB' }}>
+                            style={{ ...btnBase, border: '1px solid rgba(85,167,235,0.3)', background: 'rgba(85,167,235,0.08)', color: 'var(--info)' }}>
                             {isPending ? '…' : 'No-Show'}
                           </button>
                         )}
@@ -1153,7 +1165,7 @@ export default function AppointmentsPage() {
           const needsAssign   = a.booking_mode === 'hospital' && !a.assigned_doctor_id && !a.doctor_id
           const hasDoctor     = !!(a.assigned_doctor_id || a.doctor_id)
           const canAssignDoctor = !isDoctor && a.status === 'checked_in'
-          const needsApproval = a.approval_status === 'pending_approval'
+          const needsApproval = awaitingDecision(a)
           const isEmergency   = a.urgency === 'emergency'
           const isPending     = pendingActionId === a.id
           const btnBase: React.CSSProperties = {
@@ -1227,11 +1239,11 @@ export default function AppointmentsPage() {
                 {!isDoctor && needsApproval && (
                   <>
                     <button onClick={() => handleApprove(a)} disabled={isPending}
-                      style={{ ...btnBase, border: '1px solid rgba(15,118,110,0.3)', background: 'rgba(15,118,110,0.1)', color: '#0F766E' }}>
+                      style={{ ...btnBase, border: '1px solid var(--accent-border)', background: 'var(--accent-muted)', color: 'var(--accent)' }}>
                       {isPending ? '…' : 'Approve'}
                     </button>
                     <button onClick={() => setRejectAppt(a)} disabled={isPending}
-                      style={{ ...btnBase, border: '1px solid rgba(220,60,60,0.3)', background: 'rgba(220,60,60,0.08)', color: '#f07070' }}>
+                      style={{ ...btnBase, border: '1px solid var(--danger-border)', background: 'var(--danger-bg)', color: 'var(--danger)' }}>
                       Reject
                     </button>
                     <button onClick={() => setReschedAppt(a)} disabled={isPending}
@@ -1256,19 +1268,19 @@ export default function AppointmentsPage() {
                 )}
                 {a.status === 'checked_in' && (
                   <button onClick={() => handleStartConsult(a)} disabled={isPending}
-                    style={{ ...btnBase, border: '1px solid rgba(85,167,235,0.3)', background: 'rgba(85,167,235,0.1)', color: '#55A7EB' }}>
+                    style={{ ...btnBase, border: '1px solid rgba(85,167,235,0.3)', background: 'rgba(85,167,235,0.1)', color: 'var(--info)' }}>
                     {isPending ? '…' : '▶ Start'}
                   </button>
                 )}
                 {a.status === 'in_progress' && (
                   <button onClick={() => handleEndConsult(a)} disabled={isPending}
-                    style={{ ...btnBase, border: '1px solid rgba(15,118,110,0.3)', background: 'rgba(15,118,110,0.1)', color: '#0F766E' }}>
+                    style={{ ...btnBase, border: '1px solid var(--accent-border)', background: 'var(--accent-muted)', color: 'var(--accent)' }}>
                     {isPending ? '…' : '■ End'}
                   </button>
                 )}
                 {['confirmed','checked_in'].includes(a.status) && (
                   <button onClick={() => handleNoShow(a)} disabled={isPending}
-                    style={{ ...btnBase, border: '1px solid rgba(85,167,235,0.3)', background: 'rgba(85,167,235,0.08)', color: '#55A7EB' }}>
+                    style={{ ...btnBase, border: '1px solid rgba(85,167,235,0.3)', background: 'rgba(85,167,235,0.08)', color: 'var(--info)' }}>
                     {isPending ? '…' : 'No-Show'}
                   </button>
                 )}

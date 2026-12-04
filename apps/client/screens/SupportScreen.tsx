@@ -15,7 +15,7 @@ interface Props { navigation: any }
 const FAQS = [
   { q: 'How do I book an appointment?', a: 'Open Find care, or tap a hospital on Home. Choose a doctor or let the hospital assign one, pick a date and arrival window, then confirm.' },
   { q: 'Can I book for a family member?', a: 'Yes. In the booking flow, choose them under "Who is this for?". You add people in Profile, then Dependents.' },
-  { q: 'How do I cancel or reschedule?', a: 'Open the appointment and tap Cancel or Reschedule. Cancel before your window and nothing is charged.' },
+  { q: 'How do I cancel or reschedule?', a: 'Open the appointment and tap Cancel or Reschedule. Cancelling 24 hours or more before your appointment is refunded in full; inside 24 hours the fee is not refunded, because the slot was held for you. Rescheduling always keeps what you paid.' },
   { q: 'Why did my number change?', a: 'Emergencies are seen first. When one arrives, everyone behind moves back by one — your place in the ordinary queue is not lost, and the live queue screen says how many were brought forward.' },
   { q: 'What payment methods are accepted?', a: 'Card, bank transfer, USSD, your Queue wallet, and HMO insurance where the hospital accepts it.' },
   { q: 'How does a video visit work?', a: 'Book a virtual visit and join from the appointment when your window comes. The doctor calls you — you do not need to be at the hospital.' },

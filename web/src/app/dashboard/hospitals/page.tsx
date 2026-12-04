@@ -23,7 +23,7 @@ function StatChip({ label, value, color }: { label: string; value: number | stri
   return (
     <div style={{ textAlign: 'center' }}>
       <div style={{ fontSize: 20, fontWeight: 800, color }}>{value}</div>
-      <div style={{ fontSize: 11, color: '#7A9089', marginTop: 2 }}>{label}</div>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{label}</div>
     </div>
   )
 }
@@ -55,7 +55,7 @@ function HospitalRow({ h, C, onManage, canManage }: { h: HospitalStat; C: any; o
       {canManage ? (
         <button onClick={onManage} style={{
           width: '100%', padding: '9px 16px', borderRadius: 10, border: 'none',
-          background: C.accent, color: C.id === 'forest' ? '#061208' : '#fff',
+          background: C.accent, color: 'var(--on-accent)',
           fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
           display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
         }}>
@@ -138,7 +138,7 @@ export default function HospitalsPage() {
           <StatChip label="Verified" value={stats.verified} color={C.accent} />
           <StatChip label={`${monthLabel} Bookings`} value={stats.monthly_bookings.toLocaleString()} color="#55A7EB" />
           <StatChip label="All-Time Completed" value={stats.total_completed.toLocaleString()} color={C.amber} />
-          <StatChip label="Active Doctors" value={stats.active_doctors} color="#f07070" />
+          <StatChip label="Active Doctors" value={stats.active_doctors} color="var(--danger)" />
         </div>
       )}
 

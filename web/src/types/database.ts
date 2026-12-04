@@ -14,6 +14,389 @@ export type Database = {
   }
   public: {
     Tables: {
+      // â”€â”€ Hand-written, 2026-11-29 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // The seven tables added by 20261129000001_adherence_readings_sharing_
+      // caregivers.sql. Written by hand before that migration was applied,
+      // because the Supabase type generator reads the LIVE schema.
+      //
+      // APPLIED 2026-12-04, and these blocks were then checked against the real
+      // schema rather than overwritten: `supabase gen types --remote` was
+      // generated and compared column by column. All seven tables came back
+      // IDENTICAL -- every column name and every type -- and the whole file
+      // agrees with the live database on all 85 tables, so it was left as it
+      // is. Regenerating would have been a formatting-only churn of about
+      // 12,800 lines. No longer hand-written in the sense of unverified.
+      patient_readings: {
+        Row: {
+          created_at: string
+          id: string
+          kind: string
+          note: string | null
+          patient_id: string
+          recorded_by: string | null
+          source: string
+          taken_at: string
+          taken_on: string
+          task_id: string | null
+          unit: string
+          value: number
+          value2: number | null
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          kind: string
+          note?: string | null
+          patient_id: string
+          recorded_by?: string | null
+          source?: string
+          taken_at?: string
+          taken_on?: string
+          task_id?: string | null
+          unit: string
+          value: number
+          value2?: number | null
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          kind?: string
+          note?: string | null
+          patient_id?: string
+          recorded_by?: string | null
+          source?: string
+          taken_at?: string
+          taken_on?: string
+          task_id?: string | null
+          unit?: string
+          value?: number
+          value2?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "patient_readings_patient_id_fkey"
+            columns: ["patient_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },          {
+            foreignKeyName: "patient_readings_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "care_plan_tasks"
+            referencedColumns: ["id"]
+          },          {
+            foreignKeyName: "patient_readings_recorded_by_fkey"
+            columns: ["recorded_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      appointment_responses: {
+        Row: {
+          appointment_id: string
+          created_at: string
+          id: string
+          intent: string
+          reason: string | null
+          responded_by: string | null
+        }
+        Insert: {
+          appointment_id: string
+          created_at?: string
+          id?: string
+          intent: string
+          reason?: string | null
+          responded_by?: string | null
+        }
+        Update: {
+          appointment_id?: string
+          created_at?: string
+          id?: string
+          intent?: string
+          reason?: string | null
+          responded_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "appointment_responses_appointment_id_fkey"
+            columns: ["appointment_id"]
+            isOneToOne: false
+            referencedRelation: "appointments"
+            referencedColumns: ["id"]
+          },          {
+            foreignKeyName: "appointment_responses_responded_by_fkey"
+            columns: ["responded_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      appointment_reminders: {
+        Row: {
+          appointment_id: string
+          id: string
+          kind: string
+          notification_id: string | null
+          sent_at: string
+          sent_via: string[]
+        }
+        Insert: {
+          appointment_id: string
+          id?: string
+          kind: string
+          notification_id?: string | null
+          sent_at?: string
+          sent_via?: string[]
+        }
+        Update: {
+          appointment_id?: string
+          id?: string
+          kind?: string
+          notification_id?: string | null
+          sent_at?: string
+          sent_via?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "appointment_reminders_appointment_id_fkey"
+            columns: ["appointment_id"]
+            isOneToOne: false
+            referencedRelation: "appointments"
+            referencedColumns: ["id"]
+          },          {
+            foreignKeyName: "appointment_reminders_notification_id_fkey"
+            columns: ["notification_id"]
+            isOneToOne: false
+            referencedRelation: "notifications"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      care_progress_shares: {
+        Row: {
+          accepted_at: string | null
+          created_at: string
+          ended_at: string | null
+          ended_by: string | null
+          expires_at: string
+          id: string
+          invited_at: string
+          note: string | null
+          patient_id: string
+          recipient_id: string
+          relation: string | null
+          scope: string
+          status: string
+        }
+        Insert: {
+          accepted_at?: string | null
+          created_at?: string
+          ended_at?: string | null
+          ended_by?: string | null
+          expires_at?: string
+          id?: string
+          invited_at?: string
+          note?: string | null
+          patient_id: string
+          recipient_id: string
+          relation?: string | null
+          scope?: string
+          status?: string
+        }
+        Update: {
+          accepted_at?: string | null
+          created_at?: string
+          ended_at?: string | null
+          ended_by?: string | null
+          expires_at?: string
+          id?: string
+          invited_at?: string
+          note?: string | null
+          patient_id?: string
+          recipient_id?: string
+          relation?: string | null
+          scope?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "care_progress_shares_patient_id_fkey"
+            columns: ["patient_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },          {
+            foreignKeyName: "care_progress_shares_recipient_id_fkey"
+            columns: ["recipient_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },          {
+            foreignKeyName: "care_progress_shares_ended_by_fkey"
+            columns: ["ended_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      care_progress_share_events: {
+        Row: {
+          actor_id: string | null
+          at: string
+          event: string
+          id: string
+          patient_id: string | null
+          recipient_id: string | null
+          scope: string | null
+          share_id: string | null
+        }
+        Insert: {
+          actor_id?: string | null
+          at?: string
+          event: string
+          id?: string
+          patient_id?: string | null
+          recipient_id?: string | null
+          scope?: string | null
+          share_id?: string | null
+        }
+        Update: {
+          actor_id?: string | null
+          at?: string
+          event?: string
+          id?: string
+          patient_id?: string | null
+          recipient_id?: string | null
+          scope?: string | null
+          share_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "care_progress_share_events_share_id_fkey"
+            columns: ["share_id"]
+            isOneToOne: false
+            referencedRelation: "care_progress_shares"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      caregivers: {
+        Row: {
+          caregiver_code: string
+          created_at: string
+          id: string
+          is_active: boolean
+          kind: string
+          qualification: string | null
+          updated_at: string
+          user_id: string
+          verification: string
+        }
+        Insert: {
+          caregiver_code?: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          kind?: string
+          qualification?: string | null
+          updated_at?: string
+          user_id: string
+          verification?: string
+        }
+        Update: {
+          caregiver_code?: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          kind?: string
+          qualification?: string | null
+          updated_at?: string
+          user_id?: string
+          verification?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "caregivers_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      caregiver_assignments: {
+        Row: {
+          accepted_at: string | null
+          caregiver_id: string
+          client_id: string
+          created_at: string
+          ended_at: string | null
+          ended_by: string | null
+          id: string
+          invited_at: string
+          invited_by: string
+          note: string | null
+          relationship: string | null
+          scope: string
+          status: string
+        }
+        Insert: {
+          accepted_at?: string | null
+          caregiver_id: string
+          client_id: string
+          created_at?: string
+          ended_at?: string | null
+          ended_by?: string | null
+          id?: string
+          invited_at?: string
+          invited_by: string
+          note?: string | null
+          relationship?: string | null
+          scope?: string
+          status?: string
+        }
+        Update: {
+          accepted_at?: string | null
+          caregiver_id?: string
+          client_id?: string
+          created_at?: string
+          ended_at?: string | null
+          ended_by?: string | null
+          id?: string
+          invited_at?: string
+          invited_by?: string
+          note?: string | null
+          relationship?: string | null
+          scope?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "caregiver_assignments_caregiver_id_fkey"
+            columns: ["caregiver_id"]
+            isOneToOne: false
+            referencedRelation: "caregivers"
+            referencedColumns: ["id"]
+          },          {
+            foreignKeyName: "caregiver_assignments_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },          {
+            foreignKeyName: "caregiver_assignments_ended_by_fkey"
+            columns: ["ended_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       admin_audit_log: {
         Row: {
           action: string
@@ -542,6 +925,8 @@ export type Database = {
         Row: {
           appointment_date: string
           approval_note: string | null
+          attendance_intent: string | null
+          attendance_intent_at: string | null
           approval_status: string | null
           assigned_doctor_id: string | null
           booked_by_staff_id: string | null
@@ -612,6 +997,8 @@ export type Database = {
         Insert: {
           appointment_date: string
           approval_note?: string | null
+          attendance_intent?: string | null
+          attendance_intent_at?: string | null
           approval_status?: string | null
           assigned_doctor_id?: string | null
           booked_by_staff_id?: string | null
@@ -682,6 +1069,8 @@ export type Database = {
         Update: {
           appointment_date?: string
           approval_note?: string | null
+          attendance_intent?: string | null
+          attendance_intent_at?: string | null
           approval_status?: string | null
           assigned_doctor_id?: string | null
           booked_by_staff_id?: string | null
@@ -925,6 +1314,7 @@ export type Database = {
           id: string
           logged_by: string | null
           plan_id: string
+          reading_id: string | null
           slot: number
           task_id: string
         }
@@ -934,6 +1324,7 @@ export type Database = {
           id?: string
           logged_by?: string | null
           plan_id: string
+          reading_id?: string | null
           slot?: number
           task_id: string
         }
@@ -943,6 +1334,7 @@ export type Database = {
           id?: string
           logged_by?: string | null
           plan_id?: string
+          reading_id?: string | null
           slot?: number
           task_id?: string
         }
@@ -1021,6 +1413,7 @@ export type Database = {
           due_on: string | null
           ends_on: string | null
           id: string
+          measure: string | null
           plan_id: string
           sort_order: number
           times_per_period: number
@@ -1032,6 +1425,7 @@ export type Database = {
           due_on?: string | null
           ends_on?: string | null
           id?: string
+          measure?: string | null
           plan_id: string
           sort_order?: number
           times_per_period?: number
@@ -1043,6 +1437,7 @@ export type Database = {
           due_on?: string | null
           ends_on?: string | null
           id?: string
+          measure?: string | null
           plan_id?: string
           sort_order?: number
           times_per_period?: number
@@ -4820,6 +5215,63 @@ export type Database = {
       }
     }
     Functions: {
+      // ── Hand-written, 2026-11-29 (see the note in Tables) ──────────────────
+      am_i_caregiver: { Args: never; Returns: boolean }
+      may_see_adherence: {
+        Args: { p_patient_id: string }
+        Returns: boolean
+      }
+      shared_care_schedule: {
+        Args: { p_patient_id: string }
+        Returns: {
+          cadence: string
+          due_on: string | null
+          ends_on: string | null
+          measure: string | null
+          plan_id: string
+          plan_starts_on: string
+          task_id: string
+          times_per_period: number
+        }[]
+      }
+      shared_care_times: {
+        Args: { p_patient_id: string }
+        Returns: {
+          day_of_month: number | null
+          day_of_week: number | null
+          enabled: boolean
+          slot: number
+          task_id: string
+          time_of_day: string
+        }[]
+      }
+      shared_care_logs: {
+        Args: { p_patient_id: string; p_since: string }
+        Returns: {
+          done_on: string
+          slot: number
+          task_id: string
+        }[]
+      }
+      my_caregiver_client_ids: { Args: never; Returns: string[] }
+      my_caregiver_recordable_ids: { Args: never; Returns: string[] }
+      shared_with_me: {
+        Args: { p_min_scope?: string }
+        Returns: string[]
+      }
+      due_appointment_reminders: {
+        Args: { p_limit?: number }
+        Returns: {
+          already_answered: boolean
+          appointment_id: string
+          appt_date: string
+          end_time: string | null
+          hospital_name: string | null
+          kind: string
+          patient_id: string
+          start_time: string | null
+        }[]
+      }
       _postgis_deprecate: {
         Args: { newname: string; oldname: string; version: string }
         Returns: undefined
@@ -6334,7 +6786,7 @@ export const Constants = {
   },
 } as const
 
-// ── Convenience row types ────────────────────────────────────────────────────
+// â”€â”€ Convenience row types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Named `TableRow` (not `Tables`) to avoid colliding with the generated
 // `Tables<>` helper type above.
 

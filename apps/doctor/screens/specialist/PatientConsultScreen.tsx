@@ -305,6 +305,27 @@ export function PatientConsultScreen({ navigation, route }: Props) {
             </>
           )}
 
+          {/**
+            * NOT BUILT, and deliberately: the 2026-11-30 handoff draws this card
+            * with BP, Pulse and SpO2. Pulse and SpO2 have nowhere to go.
+            * `vitals_audit_log` -- the only place a consult's vitals are stored
+            * since 20260719000004 normalised them out of `appointments` -- has
+            * weight_kg, height_cm, bp_systolic, bp_diastolic, blood_sugar and
+            * bmi, and no pulse or oxygen-saturation column. (The two DO exist as
+            * `readings.kind` values, but that is the patient's own at-home
+            * series, which is not the same measurement and not recorded here.)
+            *
+            * Adding them is a migration against a production database with no
+            * staging, which is not something a UI pass gets to do on its own.
+            * Drawing the fields now and dropping what the doctor typed would be
+            * worse than not drawing them: a recorded pulse that silently
+            * vanishes is a clinical record that lies.
+            *
+            * To finish it: add `pulse_bpm int` and `spo2_pct int` to
+            * vitals_audit_log with range checks, extend appointments_with_vitals,
+            * then add two VitalFields here and to the front desk's check-in
+            * screen, which records the same row.
+            */}
           <SectionHead title={vitalsAt
             ? `Vitals · recorded ${new Date(vitalsAt).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', hour12: false })}`
             : 'Vitals'} />

@@ -31,6 +31,8 @@ export interface DisplayHospital {
   longitude?: number | null
   address?:   string | null
   city?:      string | null
+  /** Needed by the search's area filter; `city` alone cannot narrow Nigeria. */
+  state?:     string | null
   phone?:     string | null
   // Booking policy fields
   hospitalType?:       string | null

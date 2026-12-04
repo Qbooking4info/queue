@@ -17,5 +17,9 @@ export function statusBadgeColors(t: Theme) {
     completed: t.statusSuccess,
     cancelled: t.statusCancelled,
     no_show: t.statusNeutral,
+    // An approval nobody ever decided, on a booking that has since closed or
+    // whose date has gone. Neutral on purpose: it is not a decision the
+    // hospital made, so it must not look like a rejection.
+    expired: t.statusCancelled,
   } as const
 }

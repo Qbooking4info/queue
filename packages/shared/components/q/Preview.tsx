@@ -14,15 +14,17 @@ import { Text } from '../ui/Typography'
 import { ThemeProvider, useTheme, V4_PALETTES } from '../../contexts/ThemeContext'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import {
-  Screen, AppBar, Body, Card, CardLabel, CardActions, CardAction, SectionHead,
+  Screen, AppBar, Body, Card, CardLabel, CardActions, CardAction, SectionHead, DayBar,
   Row, Hair, Pill, Mono, Btn, SearchField, IconBtn, Initials, Empty, Journey,
   Seg, Chip, Notice, Stat, StatStrip, BigFigure, DetailRow, BottomBar, Field, NUMS,
+  ChoiceCard, QueueStrip, VisitMeta,
 } from './index'
 
 function Gallery() {
   const { theme: t, mode, toggleTheme } = useTheme()
   const [seg, setSeg] = useState<'upcoming' | 'past'>('upcoming')
   const [chips, setChips] = useState<string[]>(['Open now'])
+  const [kind, setKind] = useState('hospital')
   const toggle = (c: string) => setChips(p => p.includes(c) ? p.filter(x => x !== c) : [...p, c])
 
   return (
@@ -33,9 +35,23 @@ function Gallery() {
       <Body>
         <SearchField placeholder="Search doctor, specialty or clinic…" />
 
+        {/* Both heading registers side by side, because the difference between
+            them is the whole reason the prop exists and it is easier to judge
+            than to describe. */}
+        <SectionHead title="Headings" meta="2 registers" />
+        <Card>
+          <View style={{ paddingBottom: 8 }}>
+            <SectionHead title="Clinical (the default)" meta="266 uses" />
+            <SectionHead calm title="Patient flow (calm)" />
+          </View>
+        </Card>
+
+        <SectionHead title="The session bar" meta="running over" />
+        <DayBar label="Session" opensAt="08:00" closesAt="14:00" overMinutes={25} />
+
         <SectionHead title="The journey" />
-        <Journey steps={['Booked', 'Paid', 'Checked in', 'In the queue', 'Called', 'Seen']} activeIndex={3} />
-        <Journey steps={['Booked', 'Paid', 'Checked in', 'In the queue', 'Called', 'Seen']} activeIndex={1} blockingIndex={1} />
+        <Journey steps={['Booked', 'Approved', 'Checked in', 'In the queue', 'Called', 'Seen']} activeIndex={3} />
+        <Journey steps={['Booked', 'Approved', 'Checked in', 'In the queue', 'Called', 'Seen']} activeIndex={1} blockingIndex={1} />
 
         <SectionHead title="Figures" />
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 18, paddingHorizontal: 20, paddingBottom: 12 }}>
@@ -50,6 +66,45 @@ function Gallery() {
           <Stat label="Your wait" value="40–55" unit="min" note="median 13 min over 18 seen" />
           <Stat label="As of" value="12:04" note="updating live" last />
         </StatStrip>
+
+        <SectionHead title="The visit card" />
+        <Card>
+          <View style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14 }}>
+            <CardLabel>Upcoming appointment</CardLabel>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 }}>
+              <Initials name="Ada Adeyemi" size={46} />
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text style={{ fontSize: 16, fontWeight: '700', letterSpacing: -0.24, color: t.q.ink }}>Dr A. Adeyemi</Text>
+                <Text style={{ fontSize: 12.5, lineHeight: 17, color: t.q.ink60 }}>General outpatient · Lagos Island General</Text>
+              </View>
+              <Pill label="Confirmed" tone="green" />
+            </View>
+            <VisitMeta items={['Today', '12:00–14:00', 'QB-20481']} />
+          </View>
+          <QueueStrip you={17} nowServing={14} note="3 ahead · 40–55 min" onPress={() => {}} />
+          <CardActions>
+            <CardAction first label="Live queue" />
+            <CardAction label="Queue pass" />
+          </CardActions>
+        </Card>
+        <View style={{ height: 10 }} />
+        {/* Nobody in the room: an em dash, never the last number called. */}
+        <Card>
+          <QueueStrip you={17} nowServing={null} note="Between patients." />
+        </Card>
+
+        <SectionHead title="Pick one" />
+        <View style={{ paddingHorizontal: 16, gap: 10 }}>
+          <ChoiceCard icon="business-outline" title="At the hospital"
+            sub="Visit a clinic and hold your place in the queue" meta="From ₦7,500"
+            selected={kind === 'hospital'} onPress={() => setKind('hospital')} />
+          <ChoiceCard icon="videocam-outline" title="Online consultation"
+            sub="Video, audio or chat with a doctor" meta="From ₦3,500"
+            selected={kind === 'online'} onPress={() => setKind('online')} />
+          <ChoiceCard icon="heart-outline" title="Request a caregiver"
+            sub="A nurse or carer for support at home" meta="From ₦15,000 a day"
+            selected={kind === 'caregiver'} onPress={() => setKind('caregiver')} />
+        </View>
 
         <SectionHead title="Notices" />
         <Notice tone="amber">This session ends at 14:00. At today&apos;s pace the queue runs about 25 minutes past it.</Notice>

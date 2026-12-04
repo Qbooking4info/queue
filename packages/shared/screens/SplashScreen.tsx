@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react'
-import { setStatusBarStyle } from 'expo-status-bar'
+import { StatusBar } from 'expo-status-bar'
 import { View, TouchableOpacity, StyleSheet, Animated, Easing } from 'react-native'
 import { Text } from '@queue/shared/components/ui/Typography'
-import { useTheme } from '../contexts/ThemeContext'
-import { QueueMark, QUEUE_TAGLINE } from '../components/ui/QueueMark'
+import { QUEUE_TAGLINE } from '../components/ui/QueueMark'
+import { MarkTile } from '../components/q/entry'
+import { entry } from '../theme/queueTokens'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { haptics } from '../lib/haptics'
 
@@ -34,7 +35,6 @@ export function SplashScreen({
   secondaryLabel?: string
   showSecondary?: boolean
 }) {
-  const { theme: t } = useTheme()
   const reduced = useReducedMotion()
   // Opening sequence: the mark springs in with one soft glow ring, then the brand,
   // tagline and actions rise in. One-shot (never loops), and skipped under the OS
@@ -44,7 +44,6 @@ export function SplashScreen({
   const brand  = useRef(new Animated.Value(0)).current
   const extras = useRef(new Animated.Value(0)).current
 
-  useEffect(() => { setStatusBarStyle('light', true) }, [])   // splash is always dark teal
 
   useEffect(() => {
     if (reduced) { [logo, ring, brand, extras].forEach(v => v.setValue(1)); return }
@@ -66,14 +65,22 @@ export function SplashScreen({
     opacity: v,
     transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
   })
-  const onAccent = t.q.onPrimary
 
   return (
-    <View style={[styles.root, { backgroundColor: t.splashBg }]}>
+    // The entry teal in both themes -- see the `entry` block in
+    // theme/queueTokens.ts. This used to be `t.splashBg`, which resolved to the
+    // mark's own dark teal in light and to the page ground in dark, so the
+    // first screen of the app looked like two different products.
+    <View style={[styles.root, { backgroundColor: entry.bg }]}>
+      {/* The splash is the entry teal in both themes, so light glyphs are the
+          only legible option. Declarative rather than an imperative setter in
+          an effect: the component re-asserts the style whenever this screen is
+          mounted, including after a back-navigation onto it. */}
+      <StatusBar style="light" />
       {/* Logo + one-shot glow */}
       <View style={{ alignItems: 'center', justifyContent: 'center', width: 160, height: 160 }}>
         <Animated.View pointerEvents="none" style={{
-          position: 'absolute', width: 132, height: 132, borderRadius: 99, borderWidth: 2, borderColor: 'rgba(255,255,255,0.5)',
+          position: 'absolute', width: 150, height: 150, borderRadius: 99, borderWidth: 2, borderColor: 'rgba(255,255,255,0.5)',
           opacity: ring.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 0.8, 0] }),
           transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1.5] }) }],
         }} />
@@ -84,7 +91,7 @@ export function SplashScreen({
             { rotate: logo.interpolate({ inputRange: [0, 1], outputRange: ['-90deg', '0deg'] }) },
           ],
         }}>
-          <QueueMark white size={104} />
+          <MarkTile size={96} />
         </Animated.View>
       </View>
 
@@ -92,7 +99,7 @@ export function SplashScreen({
       <Animated.View style={[{ alignItems: 'center', marginTop: 4 }, rise(brand)]}>
         <Text style={styles.brand} accessibilityRole="header">Queue</Text>
         <Text style={styles.brandTagline}>{QUEUE_TAGLINE}</Text>
-        {!!tagline && <Text style={[styles.tagline, { color: 'rgba(255,255,255,0.55)' }]}>{tagline}</Text>}
+        {!!tagline && <Text style={[styles.tagline, { color: entry.textMuted }]}>{tagline}</Text>}
       </Animated.View>
 
       {/* Feature tags */}
@@ -106,13 +113,15 @@ export function SplashScreen({
 
       {/* CTAs */}
       <Animated.View style={[styles.ctaGroup, rise(extras)]}>
+        {/* Inverted: white ground, teal label. `t.accent` is this very teal,
+            so the old filled button was teal-on-teal and read as a text link. */}
         <TouchableOpacity onPress={() => { haptics.tap(); onGetStarted() }} activeOpacity={0.85} accessibilityRole="button"
-          style={[styles.btnPrimary, { backgroundColor: t.accent }]}>
-          <Text style={[styles.btnPrimaryText, { color: onAccent }]}>{primaryLabel ?? 'Get started'}</Text>
+          style={[styles.btnPrimary, { backgroundColor: entry.card }]}>
+          <Text style={[styles.btnPrimaryText, { color: entry.onLight }]}>{primaryLabel ?? 'Get started'}</Text>
         </TouchableOpacity>
         {showSecondary && (
           <TouchableOpacity onPress={() => { haptics.tap(); onSignIn() }} activeOpacity={0.7} accessibilityRole="button" style={styles.btnSecondary}>
-            <Text style={[styles.btnSecondaryText, { color: 'rgba(255,255,255,0.8)' }]}>{secondaryLabel ?? 'Sign in'}</Text>
+            <Text style={[styles.btnSecondaryText, { color: entry.text }]}>{secondaryLabel ?? 'Sign in'}</Text>
           </TouchableOpacity>
         )}
       </Animated.View>
@@ -126,7 +135,7 @@ const styles = StyleSheet.create({
   logoBox:        { width: 86, height: 86, borderRadius: 26, alignItems: 'center',
                     justifyContent: 'center', borderWidth: 1.5, marginBottom: 22 },
   brand:          { fontSize: 46, fontWeight: '800', color: '#FFFFFF', letterSpacing: -2 },
-  brandTagline:   { fontSize: 17, fontWeight: '600', color: '#FFFFFF', marginTop: 4, textAlign: 'center' },
+  brandTagline:   { fontSize: 17, fontWeight: '600', color: entry.text, marginTop: 4, textAlign: 'center' },
   tagline:        { fontSize: 12, letterSpacing: 1.5, marginTop: 10, textAlign: 'center' },
   tags:           { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginTop: 28 },
   tag:            { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 99,
@@ -137,6 +146,9 @@ const styles = StyleSheet.create({
   btnPrimary:     { padding: 16, borderRadius: 16, alignItems: 'center' },
   btnPrimaryText: { fontSize: 16, fontWeight: '700', color: '#fff' },
   btnSecondary:   { padding: 15, borderRadius: 16, alignItems: 'center',
-                    borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' },
+                    // entry.outline (3.54:1). The old rgba(255,255,255,0.2)
+                    // measured 1.4:1 against the teal -- under the 3:1 that a
+                    // control boundary needs, so the button had no visible edge.
+                    borderWidth: 1, borderColor: entry.outline },
   btnSecondaryText:{ fontSize: 14, fontWeight: '500' },
 })

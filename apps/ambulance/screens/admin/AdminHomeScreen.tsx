@@ -9,7 +9,7 @@ import {
 } from '@queue/shared/lib/ambulance-admin-api'
 import { TRANSPORT_STATUS_LABEL, type TransportStatus } from '@queue/shared/lib/ambulance-api'
 import {
-  Screen, AppBar, Body, Card, Row, Hair, Seg, Stat, StatStrip,
+  Screen, AppBar, Body, Card, Row, Hair, Seg, Stat, StatStrip, DayBar,
   Journey, Empty, Mono, Notice, type PillTone,
 } from '@queue/shared/components/q'
 
@@ -127,6 +127,13 @@ export function AdminHomeScreen() {
         right={<Mono size={12} color={t.q.ink60}>
           {new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', hour12: false })}
         </Mono>} />
+
+      {/* Midnight to midnight, because an ambulance service does not open and
+          close. It is the same bar the clinical apps use for a session, and it
+          is here for one reason: it gives "Calls today: 9" a denominator. Nine
+          calls at 12:04 and nine calls at 23:00 are different days, and the
+          figure alone cannot tell you which one you are having. */}
+      <DayBar label="Today" opensAt="00:00" closesAt="24:00" />
 
       <Body refreshControl={
         <RefreshControl refreshing={refreshing} tintColor={t.q.primary} colors={[t.q.primary]}

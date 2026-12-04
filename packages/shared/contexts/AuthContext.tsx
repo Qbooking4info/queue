@@ -371,6 +371,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'INITIAL_SESSION' && initialLoadDone.current) return
+      // A sign-in that is still being vetted must not publish its session.
+      //
+      // signInWithPassword stores the session before doSignIn has decided whether
+      // this account belongs on this app's surface, and publishing it here made
+      // every app render its signed-in branch for an instant. The login screen
+      // unmounted with it, doSignIn then rejected the account and signed it back
+      // out, and a FRESH login screen mounted -- so setError() landed on a screen
+      // that no longer existed and the reason was never shown. From the outside
+      // that is a login that flashes something and silently returns to the login
+      // page, which is exactly what it looked like on a phone.
+      //
+      // doSignIn publishes the session itself once the account is allowed.
+      if (session && signInInFlight.current) return
       setSession(session)
       if (session) { if (!signInInFlight.current) fetchProfile(session.user.id) }
       else { setUser(null); setDoctorProfile(null); setStaffProfile(null); setCrewProfile(null); setProviderAdminProfile(null) }
@@ -428,6 +441,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await signOut()
       return WRONG_APP[kind]
     }
+
+    // Vetted: publish it now. The listener deliberately skipped this one while
+    // the surface check was running, so nothing else will.
+    if (data.session) setSession(data.session)
 
     // Resume the relevant onboarding rather than dropping them on a dashboard that has
     // no hospital/doctor/provider row behind it yet.

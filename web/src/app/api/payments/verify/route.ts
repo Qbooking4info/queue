@@ -1,9 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { AUTH_CORS_HEADERS, corsOptions } from '@/lib/cors'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getServerUser } from '@/lib/supabase/auth-server'
 import { Errors } from '@/lib/api-error'
 import { paystackConfigured, verifyTransaction } from '@/lib/paystack'
-import { notifyPatient } from '@/lib/notify-patient'
+import { settlePaidAppointment } from '@/lib/payments-settle'
+
+// Called cross-origin by the Expo apps. Every request they send carries an
+// Authorization header, which is not CORS-safelisted, so even a GET triggers a
+// preflight OPTIONS -- and a preflight that comes back without the Allow-*
+// headers fails the real request before it is ever sent. The app sees a bare
+// "Failed to fetch" with no status and no server log, which is indistinguishable
+// from the network being down.
+export async function OPTIONS() {
+  return corsOptions()
+}
+
+function withCors(res: NextResponse) {
+  for (const [k, v] of Object.entries(AUTH_CORS_HEADERS)) res.headers.set(k, v)
+  return res
+}
+
+export async function POST(req: NextRequest) {
+  return withCors(await handlePOST(req))
+}
+
 
 /**
  * POST /api/payments/verify   { reference }
@@ -21,11 +42,7 @@ import { notifyPatient } from '@/lib/notify-patient'
  * webhook does. The two paths converge on the same guarded update, so whichever
  * arrives second is a no-op rather than a double-confirm.
  */
-export async function POST(req: NextRequest) {
-  if (!paystackConfigured()) {
-    return NextResponse.json({ error: 'Online payment is not enabled', code: 'PAYMENTS_DISABLED' }, { status: 503 })
-  }
-
+async function handlePOST(req: NextRequest) {
   const user = await getServerUser(req)
   if (!user) return Errors.unauthenticated()
 
@@ -48,8 +65,17 @@ export async function POST(req: NextRequest) {
   // this leaks whether an arbitrary transaction succeeded.
   if (payment.patient_id !== caller.id) return Errors.forbidden()
 
+  // Checked before the processor is: a payment already recorded as successful
+  // needs no second opinion, and this is the path a test-mode reference takes --
+  // it is written settled at initialise, so it is answered here and never
+  // reaches Paystack (which has never heard of it).
   if (payment.status === 'success') {
     return NextResponse.json({ status: 'success', alreadyRecorded: true })
+  }
+
+  // Nothing above needed Paystack. From here on everything does.
+  if (!paystackConfigured()) {
+    return NextResponse.json({ error: 'Online payment is not enabled', code: 'PAYMENTS_DISABLED' }, { status: 503 })
   }
 
   let v
@@ -99,16 +125,7 @@ export async function POST(req: NextRequest) {
   if (!updated?.length) return NextResponse.json({ status: 'success', alreadyRecorded: true })
 
   if (payment.appointment_id) {
-    await db.from('appointments')
-      .update({ status: 'confirmed', updated_at: new Date().toISOString() } as never)
-      .eq('id', payment.appointment_id)
-      .in('status', ['pending'])
-
-    await notifyPatient(
-      db, payment.appointment_id, 'confirmed',
-      'Payment received',
-      'Your payment has been received and your booking is confirmed.',
-    )
+    await settlePaidAppointment(db, payment.appointment_id)
   }
 
   return NextResponse.json({ status: 'success' })

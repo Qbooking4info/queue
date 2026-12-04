@@ -41,7 +41,7 @@ export function ConfirmationScreen({ navigation, route }: Props) {
   // The same rail the visit carries from here on. A booking awaiting review has
   // not passed "Booked" yet -- showing it further along would promise a place
   // in a queue nobody has agreed to give.
-  const steps = ['Booked', 'Paid', 'Checked in', 'In the queue', 'Called', 'Seen']
+  const steps = ['Booked', 'Approved', 'Checked in', 'In the queue', 'Called', 'Seen']
 
   const next: string[] = directBooking
     ? [
@@ -95,7 +95,13 @@ export function ConfirmationScreen({ navigation, route }: Props) {
 
         {isPending && (
           <Notice tone="amber" icon="hourglass-outline">
-            Nothing is charged while this is under review. If {reviewer} declines, there is nothing to pay.
+            {/* Was "Nothing is charged while this is under review" -- true
+                when payment followed booking, false now that it precedes it.
+                The promise that matters is unchanged, and is still the one
+                worth making: a decision that does not come is not the
+                patient's loss. */}
+            This is with {reviewer} now. If they decline, or never decide, you are refunded in full —
+            automatically, to whatever you paid with.
           </Notice>
         )}
 
@@ -112,7 +118,7 @@ export function ConfirmationScreen({ navigation, route }: Props) {
           />
         </Card>
 
-        <SectionHead title="What happens next" />
+        <SectionHead calm title="What happens next" />
         <Card pad>
           {next.map((line, i) => (
             <View key={line} style={{ flexDirection: 'row', gap: 12, paddingVertical: 7 }}>

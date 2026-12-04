@@ -99,6 +99,19 @@ export function ProfileScreen({ navigation }: Props) {
             chevron onPress={() => navigation?.navigate('Insurance')} />
         </Card>
 
+        {/* Caregiver mode.
+            A separate section rather than a row under "Your care", because it
+            is the one thing on this screen that is not about this person's own
+            care at all -- it is the hat they wear when they look after someone
+            else's. Sitting it between the wallet and the health profile made it
+            read as a setting for their own record. */}
+        <SectionHead title="Looking after someone else" />
+        <Card>
+          <Row icon="people-circle-outline" title="Caregiver mode"
+            sub="If you help manage other people's care, see and record for your clients"
+            chevron onPress={() => navigation.navigate('Caregiver')} />
+        </Card>
+
         <SectionHead title="App" />
         <Card>
           <Row icon="notifications-outline" title="Notifications" sub="Push, WhatsApp, SMS, email"

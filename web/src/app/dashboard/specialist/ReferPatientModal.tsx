@@ -221,15 +221,15 @@ export function ReferPatientModal({
     setReason(''); setReferralReason(''); setUrgency('routine'); setError(''); setSuccess(null)
   }
 
-  // Never called useTheme() before -- every color here was a static Tailwind class or a
-  // literal hex (#0E1512/#7A9089/#0A0F0D/#4A6058), so this whole modal was permanently
-  // dark regardless of the clinical/forest toggle, unlike every sibling modal in this
-  // codebase. Mapped onto the closest real theme token throughout; the red tints keep
+  // Never called useTheme() before -- every colour here was a static Tailwind
+  // class or a literal hex (#0E1512/#7A9089/#0A0F0D/#4A6058), so this whole
+  // modal was permanently dark regardless of the clinical/forest toggle, unlike
+  // every sibling modal in this codebase. Those hexes now read as CSS variables. Mapped onto the closest real theme token throughout; the red tints keep
   // their original distinct opacities (0.08 vs 0.15 vs 0.25 vs 0.4 read as different
   // visual weights on purpose) via hex-alpha suffixes on C.red rather than collapsing
   // them onto one token. Input focus rings are left as the static Tailwind green --
   // transient, interaction-only, not worth per-input focus-state tracking here.
-  const inputClass = "w-full rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-green-500/50"
+  const inputClass = "w-full rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-[var(--success-border)]"
   const inputStyle = { background: C.bg, border: `1px solid ${C.border}`, color: C.text }
   const labelStyle = { color: C.textSub }
 

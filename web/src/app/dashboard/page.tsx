@@ -29,8 +29,8 @@ function docColor(name: string) {
 }
 
 const AVAIL_CONFIG: Record<DoctorAvailabilityStatus, { label: string; color: string; bg: string; border: string }> = {
-  on_duty:  { label: 'On Duty',  color: '#22c55e', bg: 'rgba(34,197,94,0.12)',  border: 'rgba(34,197,94,0.3)' },
-  on_break: { label: 'On Break', color: '#EF9F27', bg: 'rgba(239,159,39,0.12)', border: 'rgba(239,159,39,0.3)' },
+  on_duty:  { label: 'On Duty',  color: 'var(--success)', bg: 'rgba(34,197,94,0.12)',  border: 'rgba(34,197,94,0.3)' },
+  on_break: { label: 'On Break', color: 'var(--warning)', bg: 'rgba(239,159,39,0.12)', border: 'rgba(239,159,39,0.3)' },
   off_duty: { label: 'Off Duty', color: '#888',    bg: 'rgba(128,128,128,0.1)', border: 'rgba(128,128,128,0.25)' },
 }
 
@@ -57,7 +57,7 @@ function ApptRow({ a, range, C }: { a: AdminAppointment; range: DateRangeKey; C:
       </div>
       <div style={{ width: 30, height: 30, borderRadius: 8, background: docColor(a.doctor_name),
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        fontSize: 10, fontWeight: 700, color: '#a0e8c0', flexShrink: 0 }}>
+        fontSize: 10, fontWeight: 700, color: 'var(--success)', flexShrink: 0 }}>
         {a.doctor_name.split(' ').slice(-1)[0].slice(0, 2).toUpperCase()}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -237,7 +237,7 @@ export default function OverviewPage() {
           </div>
           {savingAvail && <div style={{ ...T.caption, color: C.textMuted, marginTop: SPACE.sm }}>Saving…</div>}
           {availError && (
-            <div style={{ ...T.caption, color: '#f07070', marginTop: SPACE.sm, display: 'flex', alignItems: 'center', gap: 4 }}>
+            <div style={{ ...T.caption, color: 'var(--danger)', marginTop: SPACE.sm, display: 'flex', alignItems: 'center', gap: 4 }}>
               <AlertTriangle size={12} /> {availError}
             </div>
           )}
@@ -428,7 +428,7 @@ export default function OverviewPage() {
                   display: 'flex', alignItems: 'center', gap: SPACE.sm }}>
                   <div style={{ width: 30, height: 30, borderRadius: 8, background: d.color,
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: 10, fontWeight: 700, color: '#a0e8c0', flexShrink: 0 }}>
+                    fontSize: 10, fontWeight: 700, color: 'var(--success)', flexShrink: 0 }}>
                     {d.avatar}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -538,7 +538,7 @@ export default function OverviewPage() {
                   display: 'flex', alignItems: 'center', gap: SPACE.sm }}>
                   <div style={{ width: 30, height: 30, borderRadius: 8, background: d.color,
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: 10, fontWeight: 700, color: '#a0e8c0', flexShrink: 0 }}>
+                    fontSize: 10, fontWeight: 700, color: 'var(--success)', flexShrink: 0 }}>
                     {d.avatar}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>

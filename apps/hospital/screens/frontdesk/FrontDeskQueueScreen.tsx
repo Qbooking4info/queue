@@ -18,8 +18,11 @@ import { todayLocalDate } from '@queue/shared/lib/format'
 import { ringPatient } from '@queue/shared/lib/api'
 import { VitalsEntryModal } from '@queue/shared/components/frontdesk/VitalsEntryModal'
 import { MovePositionModal } from '@queue/shared/components/frontdesk/MovePositionModal'
+import { AssignDoctorModal } from '@queue/shared/components/frontdesk/AssignDoctorModal'
+import { getDoctorsOnDuty, type AdminDoctorRow } from '@queue/shared/lib/admin-api'
 import { statusBadgeColors } from '@queue/shared/lib/statusColors'
 import { compareQueueEntries, queueBand } from '@queue/shared/lib/queueOrder'
+import { UNAPPROVED_FOR_QUEUE, unapprovedReason } from '@queue/shared/lib/approval'
 
 interface Appt {
   id:               string
@@ -41,7 +44,7 @@ interface Appt {
   walkin_patient_name:  string | null
   walkin_patient_phone: string | null
   referral_reason?:  string | null
-  patient:          { id: string; full_name: string; phone: string | null } | null
+  patient:          { id: string; full_name: string; phone: string | null; patient_number: string | null } | null
   doctor:           { full_name: string } | null
   referred_by?:      { full_name: string; title: string | null } | null
   referring_hospital?: { name: string } | null
@@ -95,6 +98,15 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
   const [vitalsTarget, setVitalsTarget] = useState<Appt | null>(null)
   const [moveTarget,   setMoveTarget]   = useState<Appt | null>(null)
   const [ringing,      setRinging]      = useState<string | null>(null)
+  /**
+   * Who is being given a doctor, and the roster to pick from.
+   *
+   * The roster is fetched once on focus rather than when the modal opens: a
+   * front desk assigning four walk-ins in a row should not wait on a request
+   * four times over, and the list is small.
+   */
+  const [assignTarget, setAssignTarget] = useState<Appt | null>(null)
+  const [roster,       setRoster]       = useState<AdminDoctorRow[]>([])
 
   const hospitalId = staffProfile?.hospitalId
 
@@ -108,7 +120,7 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
         id, booking_ref, appointment_date, start_time, type, status, approval_status, reason, urgency,
         queue_position, checked_in_at, doctor_id, assigned_doctor_id, check_in_date,
         walkin_patient_name, walkin_patient_phone, referral_reason,
-        patient:users!appointments_patient_id_fkey(id, full_name, phone),
+        patient:users!appointments_patient_id_fkey(id, full_name, phone, patient_number),
         doctor:doctors!appointments_doctor_id_fkey(full_name),
         referred_by:doctors!appointments_referred_by_doctor_id_fkey(full_name, title),
         referring_hospital:hospitals!appointments_referring_hospital_id_fkey(name),
@@ -155,6 +167,16 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
 
   useFocusEffect(useCallback(() => { load() }, [load]))
 
+  // Duty status is what decides whether a doctor can be handed a patient, and it
+  // changes from the doctors' own app, so this is re-read on focus rather than
+  // cached for the session.
+  useFocusEffect(useCallback(() => {
+    if (!hospitalId) return
+    let cancelled = false
+    getDoctorsOnDuty(hospitalId).then(rows => { if (!cancelled) setRoster(rows) }).catch(() => {})
+    return () => { cancelled = true }
+  }, [hospitalId]))
+
   useEffect(() => {
     const interval = setInterval(() => loadVitals(appts), 15000)
     return () => clearInterval(interval)
@@ -175,10 +197,30 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
       Alert.alert('Cannot check in', `Status is "${buildStatusMeta(t)[appt.status]?.label ?? appt.status}".`)
       return
     }
-    if (appt.approval_status === 'pending_approval') {
-      Alert.alert('Cannot check in', 'This booking is still awaiting approval.')
+    const blocked = unapprovedReason(appt.approval_status)
+    if (blocked) {
+      Alert.alert('Cannot check in', blocked)
       return
     }
+
+    // An arrival on a different day than booked is allowed, but it is not what
+    // the person at the desk is expecting to see, so it is confirmed rather than
+    // done silently. The patient joins TODAY's queue either way -- the original
+    // date is history at that point.
+    if (appt.appointment_date !== todayLocalDate()) {
+      const booked = appt.appointment_date
+      const ahead = booked > todayLocalDate()
+      const go = await new Promise<boolean>(resolve => Alert.alert(
+        ahead ? 'Patient is here early' : 'Booking was for an earlier day',
+        `This booking is for ${booked}, not today. Check them into today's queue anyway?`,
+        [
+          { text: 'Not now', style: 'cancel', onPress: () => resolve(false) },
+          { text: 'Check in', onPress: () => resolve(true) },
+        ],
+      ))
+      if (!go) return
+    }
+
     setActioning(appt.id)
     try {
       const { data: { session } } = await supabase.auth.getSession()
@@ -290,9 +332,28 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
 
   const today = todayLocalDate()
 
-  // Client-side search filter (no API call)
-  const filtered = search.trim()
-    ? appts.filter(a => (a.patient?.full_name ?? a.walkin_patient_name ?? '').toLowerCase().includes(search.toLowerCase()))
+  // Client-side search filter (no API call).
+  //
+  // Name alone was not enough for the desk. Someone arriving says one of three
+  // things -- their booking reference, their patient number, or their phone
+  // number -- and a patient who booked for a doctor the desk has not met is
+  // found by none of them if only the name is matched. Nigerian names are also
+  // commonly spelt several ways, so the identifier the patient is holding is
+  // the more reliable key, not the fallback.
+  //
+  // Punctuation and spacing are stripped from both sides of an identifier
+  // comparison: "QB-001326", "qb001326" and "QB 001326" are the same number,
+  // and a phone number read off a scrap of paper arrives with spaces in it.
+  const q = search.trim().toLowerCase()
+  const loose = q.replace(/[^a-z0-9]/g, '')
+  const filtered = q
+    ? appts.filter(a => {
+        const name = (a.patient?.full_name ?? a.walkin_patient_name ?? '').toLowerCase()
+        if (name.includes(q)) return true
+        if (!loose) return false
+        return [a.booking_ref, a.patient?.patient_number, a.patient?.phone, a.walkin_patient_phone]
+          .some(v => v && v.toLowerCase().replace(/[^a-z0-9]/g, '').includes(loose))
+      })
     : appts
 
   // Emergency walk-ins sort to the top of the active queue — same tiering used on the
@@ -322,10 +383,10 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
     .filter((n): n is number => n != null && Number.isFinite(n))
     .reduce<number | null>((max, n) => (max == null || n > max ? n : max), null)
 
-  const groups: { title: string; items: Appt[]; note?: string }[] = [
-    { title: `Numbered · ${numbered.length}`, items: numbered },
-    { title: `Arrived · no doctor yet · ${arrived.length}`, items: arrived },
-    { title: `Not arrived · ${expected.length}`, items: expected },
+  const groups: { title: string; meta: string; items: Appt[] }[] = [
+    { title: 'Numbered', meta: String(numbered.length), items: numbered },
+    { title: 'Arrived · no doctor yet', meta: String(arrived.length), items: arrived },
+    { title: 'Not arrived', meta: String(expected.length), items: expected },
   ].filter(g => g.items.length > 0)
 
   return (
@@ -344,7 +405,7 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
         options={[{ key: 'today', label: 'Today' }, { key: 'all', label: 'All' }]}
       />
 
-      <SearchField value={search} onChangeText={setSearch} placeholder="Search by patient name…" />
+      <SearchField value={search} onChangeText={setSearch} placeholder="Name, booking ref, patient ID or phone…" />
 
       {offline && (
         <Notice tone="amber" icon="cloud-offline-outline">
@@ -379,7 +440,8 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
                 icon="clipboard-outline"
                 title={search ? 'Nobody matches that' : 'No one in the queue yet'}
                 body={search
-                  ? `Nothing matches "${search}". Try a different name.`
+                  ? `Nothing matches "${search}". Try their booking reference, patient ID or phone number`
+                    + `${tab === 'today' ? ", or switch to All for a booking that is not for today" : ''}.`
                   : tab === 'today'
                     ? 'Bookings for today show up here. Add a walk-in to put someone on the queue now.'
                     : 'No appointments found.'}
@@ -391,7 +453,7 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
 
           {groups.map(g => (
             <View key={g.title}>
-              <SectionHead title={g.title} />
+              <SectionHead title={g.title} meta={g.meta} />
               <Card>
                 {g.items.map((a, i) => (
                   <View key={a.id}>
@@ -401,6 +463,7 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
                       vitals={vitalsMap.get(a.id) ?? null}
                       onCheckIn={handleCheckIn} onApprove={handleApprove} onReject={handleReject}
                       onRing={handleRing} onRecordVitals={setVitalsTarget} onMove={setMoveTarget}
+                      onAssign={setAssignTarget}
                     />
                   </View>
                 ))}
@@ -410,7 +473,7 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
 
           {done.length > 0 && (
             <>
-              <SectionHead title={`Finished today · ${done.length}`} />
+              <SectionHead title="Finished today" meta={String(done.length)} />
               <Card>
                 {done.map((a, i) => (
                   <View key={a.id}>
@@ -446,6 +509,16 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
       }>
         <Btn grow label="Check someone in" icon="person-add-outline"
           onPress={() => navigation.navigate('WalkInBooking')} />
+        {/* The handoff's second button, and it only appears when there is
+            something for it to do. It opens on the FIRST unassigned patient
+            rather than asking which one, because `arrived` is already sorted by
+            arrival -- the person who has been standing there longest is the one
+            a front desk is about to deal with, and making them pick from a list
+            to then pick from another list is two lists too many. */}
+        {arrived.length > 0 && (
+          <Btn label="Assign" variant="secondary" icon="person-add-outline"
+            onPress={() => setAssignTarget(arrived[0])} />
+        )}
       </BottomBar>
 
       {vitalsTarget && (
@@ -454,6 +527,16 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
           patientName={vitalsTarget.patient?.full_name ?? vitalsTarget.walkin_patient_name ?? 'Patient'}
           onClose={() => setVitalsTarget(null)}
           onSaved={() => { setVitalsTarget(null); loadVitals(appts) }}
+        />
+      )}
+
+      {assignTarget && (
+        <AssignDoctorModal
+          appointmentId={assignTarget.id}
+          patientName={assignTarget.patient?.full_name ?? assignTarget.walkin_patient_name ?? 'Patient'}
+          doctors={roster}
+          onClose={() => setAssignTarget(null)}
+          onAssigned={() => { setAssignTarget(null); load(true) }}
         />
       )}
 
@@ -480,7 +563,7 @@ export function FrontDeskQueueScreen({ navigation }: Props) {
  * they are and one status -- with the actions that apply to THIS state, and
  * nothing else, underneath it.
  */
-function QueueRow({ appt, t, today, actioning, ringing, vitals, onCheckIn, onApprove, onReject, onRing, onRecordVitals, onMove }: {
+function QueueRow({ appt, t, today, actioning, ringing, vitals, onCheckIn, onApprove, onReject, onRing, onRecordVitals, onMove, onAssign }: {
   appt: Appt
   t: any
   today: string
@@ -493,17 +576,38 @@ function QueueRow({ appt, t, today, actioning, ringing, vitals, onCheckIn, onApp
   onRing: (a: Appt) => void
   onRecordVitals: (a: Appt) => void
   onMove: (a: Appt) => void
+  onAssign: (a: Appt) => void
 }) {
   // `status` and `approval_status` are independent columns -- a booking awaiting
   // manual review has status='pending', approval_status='pending_approval';
   // status itself never holds that string.
   const dispStatus = appt.approval_status === 'pending_approval' ? 'pending_approval' : appt.status
   const isLoading = actioning === appt.id
+  // No date condition on purpose. A patient who turns up early, late, or
+  // outside the hours they booked is standing at the desk either way, and the
+  // hospital decides whether to see them -- so the desk has to be able to queue
+  // them. The server already works this way: checkInAppointment stamps
+  // check_in_date = today whatever appointment_date says, precisely so an
+  // off-day arrival joins today's physical queue. This gate was the only thing
+  // refusing them, and it refused silently by hiding the button.
+  //
+  // Approval is a different matter and still blocks: see handleCheckIn.
   const canCheckIn = (appt.status === 'confirmed' || appt.status === 'pending')
-    && appt.appointment_date === today && appt.approval_status !== 'pending_approval'
+    && !UNAPPROVED_FOR_QUEUE.includes(appt.approval_status ?? '')
   const canApprove = appt.approval_status === 'pending_approval'
   const isEmergency = appt.urgency === 'emergency'
   const showVitals = appt.status === 'checked_in' || appt.status === 'in_progress'
+  /**
+   * Can this patient be given a doctor right now?
+   *
+   * Checked in, and nobody assigned. Both halves matter: the server only
+   * accepts an assignment while the status is `checked_in`, and offering the
+   * button on someone who already has a doctor would invite a reassignment the
+   * action does not mean -- it clears `queue_rank_override` and renumbers a
+   * whole queue off check-in time.
+   */
+  const canAssign = appt.status === 'checked_in'
+    && appt.doctor_id == null && appt.assigned_doctor_id == null
   const isRinging = ringing === appt.id
 
   const waited = appt.checked_in_at
@@ -540,7 +644,7 @@ function QueueRow({ appt, t, today, actioning, ringing, vitals, onCheckIn, onApp
       />
 
       {/* Only the actions this patient's state allows. */}
-      {(canApprove || canCheckIn || showVitals) && (
+      {(canApprove || canCheckIn || showVitals || canAssign) && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 14, paddingBottom: 12 }}>
           {canApprove && (
             <>
@@ -553,6 +657,13 @@ function QueueRow({ appt, t, today, actioning, ringing, vitals, onCheckIn, onApp
           {canCheckIn && (
             <Btn label="Check in" small loading={isLoading} disabled={!!actioning}
               icon="arrow-forward" onPress={() => onCheckIn(appt)} />
+          )}
+          {/* First, and primary: this patient is standing in the building with
+              nobody to see them, so it is the only action here that is actually
+              urgent. */}
+          {canAssign && (
+            <Btn label="Assign a doctor" small icon="person-add-outline"
+              disabled={!!actioning} onPress={() => onAssign(appt)} />
           )}
           {showVitals && (
             <>

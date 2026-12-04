@@ -268,7 +268,7 @@ export function AmbulanceRequestsScreen({ navigation }: Props) {
 
               {rest.length > 0 && (
                 <>
-                  <SectionHead title={`Other active jobs · ${rest.length}`} />
+                  <SectionHead title="Other active jobs" meta={String(rest.length)} />
                   <Card>
                     {rest.map((r, i) => {
                       const critical = (r.triage_level ?? 5) <= 2

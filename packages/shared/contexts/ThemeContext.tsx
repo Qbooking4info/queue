@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { queuePalettes, brand, type QTokens } from '../theme/queueTokens'
+import { queuePalettes, brand, dutyPalette, type QTokens, type DutyState } from '../theme/queueTokens'
 
 // Structural scale, not color -- identical across both palettes on purpose, and
 // mirrored (same numeric values) in web/src/contexts/ThemeContext.tsx's own `scale`
@@ -31,8 +31,16 @@ const forestQ: QTokens = {
   red: '#F87171', redFill: '#EF4444', redBg: 'rgba(248,113,113,0.14)',
   amber: '#FBBF24', amberFill: '#D97706', amberBg: 'rgba(251,191,36,0.14)',
   green: '#4ADE80', greenFill: '#10B981', greenBg: 'rgba(74,222,128,0.14)',
+  blue: '#93C5FD', blueFill: '#2563EB', blueBg: 'rgba(96,165,250,0.16)',
+  plum: '#F0ABFC', plumFill: '#C026D3', plumBg: 'rgba(232,121,249,0.18)',
   muted: 'rgba(148,163,166,0.14)', sel: 'rgba(45,212,191,0.14)',
   field: '#0F2326', tab: '#0F2326', map: '#0B1D1F', road: '#17383B',
+  // Added when the v4 handoff grew these five. forest predates them, so each is
+  // mapped onto a colour forest already uses rather than invented: a tinted
+  // chip is its own raised surface, text on that chip is the existing ink60,
+  // and the avatar ground is shared with v4 because the artwork is drawn once.
+  selSolid: '#13302F', onSel: '#A8C4C0', avatar: '#DDEEEA', segOn: '#0F2326',
+  shadow: 'rgba(0,0,0,0.22)',
   line: 'rgba(232,241,240,0.08)',
 }
 
@@ -43,7 +51,14 @@ const clinicalQ: QTokens = {
   red: '#B91C1C', redFill: '#EF4444', redBg: 'rgba(239,68,68,0.14)',
   amber: '#B45309', amberFill: '#F59E0B', amberBg: '#FEF3C7',
   green: '#15803D', greenFill: '#16A34A', greenBg: '#DCFCE7',
+  blue: '#1D4ED8', blueFill: '#2563EB', blueBg: '#DBEAFE',
+  plum: '#A21CAF', plumFill: '#C026D3', plumBg: '#FAE8FF',
   muted: '#F1F5F9', sel: '#E6F4F2', field: '#FFFFFF', tab: '#FFFFFF',
+  // As on forest above: mapped onto colours clinical already uses. In a light
+  // palette the tinted chip and the alpha wash are the same value, so selSolid
+  // repeats sel and onSel is simply ink60.
+  selSolid: '#E6F4F2', onSel: '#4B5B5E', avatar: '#DDEEEA', segOn: '#FFFFFF',
+  shadow: 'rgba(11,27,30,0.06)',
   map: '#E2E8E7', road: '#FFFFFF',
   line: '#E3ECEB',
 }
@@ -161,9 +176,31 @@ interface ThemeCtx {
   /** 'light' | 'dark' -- which half of the pair is showing, regardless of palette set. */
   mode: 'light' | 'dark'
   toggleTheme: () => void
+  /**
+   * Whether the person using this app is taking work right now. The doctor and
+   * ambulance apps set it; everywhere else it stays 'on_duty' and nothing
+   * changes.
+   */
+  duty: DutyState
+  /**
+   * Re-themes the whole app. Call it where the duty state is actually saved, so
+   * the colour and the stored value cannot disagree -- a screen that looked
+   * "on break" while the database said otherwise would be worse than no colour
+   * at all.
+   */
+  setDuty: (d: DutyState) => void
+  /**
+   * Whether this app re-themes on duty, i.e. whether a duty banner is on screen
+   * above everything. AppBar reads it to know that the status-bar inset has
+   * already been spent by the banner, so it does not pay for it twice.
+   */
+  dutyThemed: boolean
 }
 
-const Ctx = createContext<ThemeCtx>({ theme: clinical, themeId: 'clinical', mode: 'light', toggleTheme: () => {} })
+const Ctx = createContext<ThemeCtx>({
+  theme: clinical, themeId: 'clinical', mode: 'light',
+  toggleTheme: () => {}, duty: 'on_duty', setDuty: () => {}, dutyThemed: false,
+})
 
 interface ProviderProps {
   children: React.ReactNode
@@ -171,10 +208,20 @@ interface ProviderProps {
   palettes?: PalettePair
   /** Which half to show before anything is stored. */
   defaultMode?: 'light' | 'dark'
+  /**
+   * Opts this app into duty palettes. Without it `setDuty` still records the
+   * state -- a banner can read it -- but the palette does not change, which is
+   * what the patient and hospital apps want.
+   */
+  dutyPalettes?: boolean
 }
 
-export function ThemeProvider({ children, palettes = V3_PALETTES, defaultMode = 'light' }: ProviderProps) {
+export function ThemeProvider({ children, palettes = V3_PALETTES, defaultMode = 'light', dutyPalettes = false }: ProviderProps) {
   const [mode, setMode] = useState<'light' | 'dark'>(defaultMode)
+  // Deliberately not persisted. Duty is read back from the database on sign-in,
+  // and a stored copy would let a phone come back amber after the doctor had
+  // already gone back on duty somewhere else.
+  const [duty, setDuty] = useState<DutyState>('on_duty')
 
   // MM6: Load persisted theme preference on startup.
   //
@@ -198,13 +245,48 @@ export function ThemeProvider({ children, palettes = V3_PALETTES, defaultMode = 
     })
   }
 
-  const theme = palettes[mode]
+  const theme = dutyPalettes && duty !== 'on_duty' ? dutyPalette(mode, duty) : palettes[mode]
 
   return (
-    <Ctx.Provider value={{ theme, themeId: theme.id, mode, toggleTheme }}>
+    <Ctx.Provider value={{ theme, themeId: theme.id, mode, toggleTheme, duty, setDuty, dutyThemed: dutyPalettes }}>
       {children}
     </Ctx.Provider>
   )
 }
 
 export const useTheme = () => useContext(Ctx)
+
+/**
+ * Pins everything inside it to the light palette.
+ *
+ * This exists for one situation: a white card sitting on the teal entry ground
+ * (see `entry` in theme/queueTokens.ts). The ground is teal in BOTH themes, so
+ * on a phone set to dark the card is still white -- and every component inside
+ * it would draw `q.ink`, which on the dark palette is near-white. The sign-in
+ * form would be white text on a white card.
+ *
+ * The alternative was to thread an `onLight` prop through Field, PasswordInput,
+ * Btn and everything else that might appear on such a card, and to remember it
+ * at every call site forever. Pinning the palette for that subtree means those
+ * components stay unaware, which is the point.
+ *
+ * It is deliberately NOT ThemeProvider with defaultMode="light": that provider
+ * reads the stored preference on mount and would flip the card to dark a frame
+ * after it appeared. This one has no state and cannot be toggled.
+ *
+ * `toggleTheme` is a no-op rather than a throw -- a component inside the card
+ * that offers a theme switch is a design mistake, not a crash, and `duty` is
+ * forced to on_duty because the duty washes are a clinician signal that has no
+ * business re-tinting a sign-in form.
+ */
+export function PinnedLightTheme({ children, palettes = V4_PALETTES }: { children: React.ReactNode; palettes?: PalettePair }) {
+  const theme = palettes.light
+  return (
+    <Ctx.Provider value={{
+      theme, themeId: theme.id, mode: 'light',
+      toggleTheme: () => {}, duty: 'on_duty', setDuty: () => {}, dutyThemed: false,
+    }}>
+      {children}
+    </Ctx.Provider>
+  )
+}

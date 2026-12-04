@@ -12,10 +12,10 @@ function bmiOf(weightKg: number | null, heightCm: number | null): number | null 
 }
 
 function bmiCategory(bmi: number): { label: string; color: string } {
-  if (bmi < 18.5) return { label: 'Underweight', color: '#55A7EB' }
-  if (bmi < 25)   return { label: 'Normal', color: '#0F766E' }
-  if (bmi < 30)   return { label: 'Overweight', color: '#EF9F27' }
-  return { label: 'Obese', color: '#f07070' }
+  if (bmi < 18.5) return { label: 'Underweight', color: 'var(--info)' }
+  if (bmi < 25)   return { label: 'Normal', color: 'var(--accent)' }
+  if (bmi < 30)   return { label: 'Overweight', color: 'var(--warning)' }
+  return { label: 'Obese', color: 'var(--danger)' }
 }
 
 export function VitalsModal({ appointment, onClose, onSaved }: {
@@ -132,8 +132,8 @@ export function VitalsModal({ appointment, onClose, onSaved }: {
           </div>
 
           {error && (
-            <div style={{ background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-              borderRadius: 10, padding: '10px 14px', fontSize: 12, color: '#f07070',
+            <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+              borderRadius: 10, padding: '10px 14px', fontSize: 12, color: 'var(--danger)',
               display: 'flex', alignItems: 'center', gap: 6 }}>
               <AlertTriangle size={14} /> {error}
             </div>

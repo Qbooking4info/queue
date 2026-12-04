@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { NextRequest, NextResponse } from 'next/server'
+import { AUTH_CORS_HEADERS, corsOptions } from '@/lib/cors'
 import { requireRole } from '@/lib/supabase/auth-server'
 import { Errors } from '@/lib/api-error'
 
@@ -171,11 +172,31 @@ async function computeWaitConsultStats(
   }
 }
 
+// Called cross-origin by the Expo apps. Every request they send carries an
+// Authorization header, which is not CORS-safelisted, so even a GET triggers a
+// preflight OPTIONS -- and a preflight that comes back without the Allow-*
+// headers fails the real request before it is ever sent. The app sees a bare
+// "Failed to fetch" with no status and no server log, which is indistinguishable
+// from the network being down.
+export async function OPTIONS() {
+  return corsOptions()
+}
+
+function withCors(res: NextResponse) {
+  for (const [k, v] of Object.entries(AUTH_CORS_HEADERS)) res.headers.set(k, v)
+  return res
+}
+
+export async function GET(req: NextRequest) {
+  return withCors(await handleGET(req))
+}
+
+
 // GET /api/appointments/stats?from&to -- replaces admin-api.ts's
 // getRangeStats/getClinicRangeStats (Task 15). Scope (whole hospital / one
 // clinic) is derived from the server-verified caller, same as
 // GET /api/appointments.
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const auth = await requireRole(['super_admin', 'hospital_admin', 'clinic_admin', 'front_desk'], req)
   if (auth instanceof NextResponse) return auth
   const { caller } = auth

@@ -16,24 +16,34 @@ import {
 } from '@queue/shared/components/q'
 import type { AppointmentWithRelations } from '@queue/shared/lib/api'
 
-const STEPS = ['Booked', 'Paid', 'Checked in', 'In the queue', 'Called', 'Seen']
+const STEPS = ['Booked', 'Approved', 'Checked in', 'In the queue', 'Called', 'Seen']
 
 /**
  * Where this visit stands on the journey rail, and whether it is stuck.
  *
- * "Paid" is a real stop, not a formality: an unpaid booking is released, so
- * the rail has to show the patient held at that step rather than sliding past
- * it. `paid === undefined` means the payment query has not answered yet, and
- * is treated as not-stuck -- a false "you have not paid" is worse than a
- * late one.
+ * The second stop used to be "Paid". It is not a stop any more, because paying
+ * is no longer something that happens to a booking -- it is what makes one. By
+ * the time a patient can see this rail, the money is already in: an unpaid hold
+ * never becomes a booking, it is released. A rail that still showed "Paid"
+ * would be ticking off a step the patient completed before step one.
+ *
+ * What genuinely follows booking is the hospital's decision, so that is the
+ * second stop. For a hospital that auto-approves, it is already behind them
+ * when they get here; for a clinic that reviews its intake, this is the step
+ * they sit at, and it is the one place on the rail where a patient can be
+ * held waiting on someone else.
  */
-function journeyAt(a: AppointmentWithRelations, paid?: boolean): { index: number; blocking?: number } {
+function journeyAt(a: AppointmentWithRelations): { index: number; blocking?: number } {
   if (a.status === 'completed') return { index: 5 }
   if (a.status === 'in_progress') return { index: 4 }
   if (a.status === 'checked_in') return { index: a.queue_position != null ? 3 : 2 }
-  if (paid === false) return { index: 1, blocking: 1 }
-  if (paid === true) return { index: 2 }
-  return { index: 1 }
+  // Waiting on a human. `expired` means nobody ever decided and the booking is
+  // dead -- still shown as held at this step, because that is the truth of what
+  // happened to it, and the refund notice explains the rest.
+  if (a.approval_status === 'pending_approval' || a.approval_status === 'expired') {
+    return { index: 1, blocking: 1 }
+  }
+  return { index: 2 }
 }
 
 interface Props { navigation: any; route: { params: { appointmentId: string } } }
@@ -146,7 +156,7 @@ export function LiveQueueScreen({ navigation, route }: Props) {
     )
   }
 
-  const { index, blocking } = journeyAt(appt, paid)
+  const { index, blocking } = journeyAt(appt)
   const checkedIn = appt.status === 'checked_in' || appt.status === 'in_progress'
   const withDoctor = appt.status === 'in_progress'
   const stale = isWaitStale(asOf)
@@ -229,13 +239,17 @@ export function LiveQueueScreen({ navigation, route }: Props) {
                 <CardLabel>Not in the queue yet</CardLabel>
                 <Text style={{ fontSize: 14, lineHeight: 20, color: t.q.ink70 }}>
                   {blocking != null
-                    ? 'This booking is not paid. Unpaid bookings are released, so pay to keep your arrival window.'
+                    ? appt.approval_status === 'expired'
+                      ? 'The hospital never decided on this booking, so it has closed. Anything you paid is being refunded.'
+                      : 'The hospital is still reviewing this booking. You get a queue number once it is approved and you check in.'
                     : 'Your number is given when the front desk checks you in. Show your queue pass when you arrive.'}
                 </Text>
               </View>
             </Card>
-            {blocking != null && (
-              <Notice tone="amber">Pay before your arrival window to keep this place.</Notice>
+            {blocking != null && appt.approval_status !== 'expired' && (
+              <Notice tone="amber">
+                Awaiting the hospital{'’'}s approval. If they decline, or never decide, you are refunded in full.
+              </Notice>
             )}
           </>
         )}

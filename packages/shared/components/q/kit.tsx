@@ -18,9 +18,9 @@
  *  - Press feedback is scale 0.97 and nothing else. Rows a patient taps 40+
  *    times in a sitting get no transition at all.
  */
-import { forwardRef, type ReactNode } from 'react'
+import { Children, forwardRef, type ReactNode } from 'react'
 import {
-  View, Pressable, ScrollView, StyleSheet, Platform, ActivityIndicator,
+  View, Pressable, ScrollView, StyleSheet, Platform, ActivityIndicator, Modal,
   type ViewStyle, type TextStyle, type StyleProp,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -47,6 +47,39 @@ export const MONO = Platform.select({
 /** Tabular figures. Applied to every compared number in this kit. */
 export const NUMS = { fontVariant: ['tabular-nums'] as TextStyle['fontVariant'] }
 
+export const NAIRA = '₦'
+
+/**
+ * Draws the naira sign in the body face instead of the mono face.
+ *
+ * Reported from a phone: prices in the patient app showed a box where the ₦
+ * should be. The cause is glyph coverage, not encoding. Every price in this app
+ * is a <Mono>, which sets fontFamily to the platform's monospace face -- Roboto
+ * Mono on Android, Menlo on iOS -- and neither carries U+20A6, so the device
+ * draws tofu. React Native does not fall back per-glyph inside a styled run.
+ *
+ * Plus Jakarta Sans, the face every other word in the app is set in, does carry
+ * it (verified against the cmap of each bundled .ttf). So the symbol is drawn
+ * there and only the digits stay monospaced. That costs nothing in alignment:
+ * the tabular advance has to hold for the digits that change, and the symbol is
+ * a fixed prefix on every row it appears in.
+ *
+ * Leaving fontFamily off the nested Text is what hands it to Plus Jakarta Sans
+ * -- Typography's Text supplies the family for the weight only when the style
+ * does not already name one.
+ */
+function nairaInBodyFace(children: ReactNode, weight: TextStyle['fontWeight']): ReactNode {
+  return Children.map(children, (child, ci) => {
+    if (typeof child !== 'string' || !child.includes(NAIRA)) return child
+    const out: ReactNode[] = []
+    child.split(NAIRA).forEach((part, i) => {
+      if (i > 0) out.push(<Text key={`${ci}-n${i}`} style={{ fontWeight: weight }}>{NAIRA}</Text>)
+      if (part) out.push(part)
+    })
+    return out
+  })
+}
+
 /** Monospaced, tabular. For IDs, reference codes, clock times and counters. */
 export function Mono({ children, size = 13, color, weight = '600', style }: {
   children: ReactNode
@@ -58,7 +91,7 @@ export function Mono({ children, size = 13, color, weight = '600', style }: {
   const { theme: t } = useTheme()
   return (
     <Text style={[{ fontFamily: MONO, fontSize: size, color: color ?? t.q.ink, fontWeight: weight }, NUMS, style]}>
-      {children}
+      {nairaInBodyFace(children, weight)}
     </Text>
   )
 }
@@ -84,10 +117,13 @@ export function AppBar({ title, sub, onBack, right, large, children }: {
   large?: boolean
   children?: ReactNode
 }) {
-  const { theme: t } = useTheme()
+  const { theme: t, duty, dutyThemed } = useTheme()
   const insets = useSafeAreaInsets()
+  // While a duty banner is on screen it has already paid the status-bar inset,
+  // and claiming it again here would push every header down by a second notch.
+  const bannerAbove = dutyThemed && duty !== 'on_duty'
   return (
-    <View style={{ backgroundColor: t.q.bg, paddingTop: insets.top }}>
+    <View style={{ backgroundColor: t.q.bg, paddingTop: bannerAbove ? 0 : insets.top }}>
       {large ? (
         <View>
           {/* A large header on a pushed screen still needs its way back, which
@@ -181,7 +217,16 @@ export function Card({ children, style, pad }: { children: ReactNode; style?: St
   )
 }
 
-/** The small uppercase label at the top of a card. */
+/**
+ * The small label at the top of a card -- "Upcoming appointment".
+ *
+ * Sentence case, not uppercase. The handoff retired the micro-caps label it
+ * used to open every card with: uppercase at 11.5px forces the reader to
+ * decode letter shapes they have no word-shape for, and a screen with six of
+ * them reads as six warnings. The one place uppercase survives is the status
+ * pill, where the all-caps form is doing real work -- it is what separates a
+ * state ("CONFIRMED") from content at a glance.
+ */
 export function CardLabel({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
   const { theme: t } = useTheme()
   return (
@@ -191,17 +236,66 @@ export function CardLabel({ children, style }: { children: ReactNode; style?: St
   )
 }
 
-/** The uppercase rule between card groups on a scrolling page. */
-export function SectionHead({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
+/**
+ * The heading between card groups on a scrolling page.
+ *
+ * Two registers, and which one a screen gets is not a matter of taste -- the
+ * handoff draws both and is consistent about where. Counted across all 176
+ * screen files in the 2026-11-30 handoff:
+ *
+ *   12px / 700 / uppercase / 0.06em / ink60   266 headings, all four apps
+ *   15px / 700 / sentence / -0.01em / ink      24 headings, 7 patient screens
+ *
+ * The micro-caps default is the clinical register: a doctor scanning a queue
+ * or a front desk working a list wants the heading to divide the page and then
+ * get out of the way, so the rows -- the data -- stay the loudest thing on it.
+ * That is the right call for the three staff apps and for most of the patient
+ * app too (Appointments, Care plans, Medical history, Prescriptions, Wallet,
+ * even the SOS triage questions all use it).
+ *
+ * `calm` is the other register, and the handoff spends it in exactly one
+ * place: the seven screens where a patient is being walked through a decision
+ * or reassured -- Home, the four booking steps, Live queue and Confirmation.
+ * There the heading IS the thing you read first ("Who is this for?", "Pick a
+ * day", "Where you are in line"), so it gets promoted to 15px sentence case in
+ * full ink.
+ *
+ * An earlier pass of mine made 15px the default. That was wrong in 266 places
+ * and right in 24: it read as a redesign of the staff apps that the handoff
+ * never asked for, and it cost the doctor and front-desk screens the density
+ * their job depends on.
+ *
+ * 18px of side padding rather than the row's 14, so the heading sits just
+ * outside the card edge it labels instead of lining up with the card's text.
+ */
+export function SectionHead({ title, action, onAction, calm, meta }: {
+  title: string
+  action?: string
+  onAction?: () => void
+  /** The patient-flow register: 15px sentence case in full ink. See above. */
+  calm?: boolean
+  /**
+   * A figure that counts what is in the section below -- "6 waiting", "11".
+   * Tabular, muted, and NOT pressable, which is what separates it from
+   * `action`: the staff screens carry a lot of these headings and turning
+   * every count into a teal link would mean five live links per page, none of
+   * which goes anywhere a doctor wants to go mid-clinic. A heading that needs
+   * both gives up the figure; the count is already in the rows.
+   */
+  meta?: string
+}) {
   const { theme: t } = useTheme()
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 8 }}>
-      <Text style={{ flex: 1, fontSize: 12, fontWeight: '700', letterSpacing: 0.72, textTransform: 'uppercase', color: t.q.ink60 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 8 }}>
+      <Text style={calm
+        ? { flex: 1, fontSize: 15, fontWeight: '700', letterSpacing: -0.15, color: t.q.ink }
+        : { flex: 1, fontSize: 12, fontWeight: '700', letterSpacing: 0.72, textTransform: 'uppercase', color: t.q.ink60 }}>
         {title}
       </Text>
+      {!!meta && !action && <Mono size={11.5} weight="700" color={t.q.ink60}>{meta}</Mono>}
       {!!action && (
         <Pressable onPress={onAction} accessibilityRole="button" hitSlop={10}>
-          <Text style={{ fontSize: 13, fontWeight: '700', color: t.q.primary }}>{action}</Text>
+          <Text style={{ fontSize: 13, fontWeight: '600', color: t.q.primary }}>{action}</Text>
         </Pressable>
       )}
     </View>
@@ -216,7 +310,14 @@ export function Hair({ inset = 14 }: { inset?: number }) {
 
 // ── rows ──────────────────────────────────────────────────────────────────────
 
-export type PillTone = 'teal' | 'green' | 'amber' | 'red' | 'neutral'
+/**
+ * Re-exported, not declared: the canonical list lives in lib/appointmentPill.ts
+ * because the pill vocabulary is decided there and that module has to stay
+ * free of react-native to be testable. Two copies of this union drifted once
+ * already.
+ */
+export type { PillTone } from '../../lib/appointmentPill'
+import type { PillTone } from '../../lib/appointmentPill'
 
 /**
  * One status pill per row. `solid` is the attention register the handoff uses
@@ -240,6 +341,8 @@ export function Pill({ label, tone = 'neutral', solid, onTint }: {
     green: [q.greenBg, q.green],
     amber: [q.amberBg, q.amber],
     red: [q.redBg, q.red],
+    blue: [q.blueBg, q.blue],
+    plum: [q.plumBg, q.plum],
     neutral: [q.muted, q.ink70],
   }
   // On a solid fill the label has to be the opposite ink, not the tone colour.
@@ -248,12 +351,14 @@ export function Pill({ label, tone = 'neutral', solid, onTint }: {
     green: [q.greenFill, t.isDark ? '#04231A' : '#043325'],
     amber: [q.amberFill, '#1C1204'],
     red: [q.redFill, '#FFFFFF'],
+    blue: [q.blueFill, '#FFFFFF'],
+    plum: [q.plumFill, '#FFFFFF'],
     neutral: [q.ink70, q.surface],
   }
   let [bg, fg] = solid ? filled[tone] : flat[tone]
   if (onTint && !solid && tone === 'teal') bg = q.surface
   return (
-    <View style={{ backgroundColor: bg, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, flexShrink: 0 }}>
+    <View style={{ backgroundColor: bg, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8, flexShrink: 0 }}>
       <Text numberOfLines={1} style={{ fontSize: 10.5, fontWeight: '700', letterSpacing: 0.42, textTransform: 'uppercase', color: fg }}>
         {label}
       </Text>
@@ -270,6 +375,8 @@ export function RowIcon({ name, tone }: { name: React.ComponentProps<typeof Ioni
     green: [q.greenBg, q.green],
     amber: [q.amberBg, q.amber],
     red: [q.redBg, q.red],
+    blue: [q.blueBg, q.blue],
+    plum: [q.plumBg, q.plum],
     neutral: [q.muted, q.ink70],
   }
   const [bg, fg] = map[tone ?? 'teal']
@@ -427,7 +534,7 @@ export function Stat({ label, value, unit, note, last, tone, onPress }: {
  * and some arithmetic. Outside opening hours the fill pins to the end rather
  * than running past it, because a 140%-full bar reads as a rendering fault.
  */
-export function DayBar({ opensAt, closesAt, now = new Date(), label = 'Today', right }: {
+export function DayBar({ opensAt, closesAt, now = new Date(), label = 'Today', right, overMinutes }: {
   /** "08:00" */
   opensAt: string
   /** "18:00" */
@@ -435,6 +542,16 @@ export function DayBar({ opensAt, closesAt, now = new Date(), label = 'Today', r
   now?: Date
   label?: string
   right?: ReactNode
+  /**
+   * Minutes the session is projected to run past its closing time, drawn as an
+   * amber "+25 over" beside that closing time.
+   *
+   * This is a projection, not a measurement, so it belongs next to the figure
+   * it contradicts rather than anywhere it could be mistaken for the clock.
+   * Pass null or 0 and nothing is drawn -- a session running to time should say
+   * nothing at all, not "+0 over".
+   */
+  overMinutes?: number | null
 }) {
   const { theme: t } = useTheme()
   const mins = (hhmm: string) => {
@@ -455,13 +572,19 @@ export function DayBar({ opensAt, closesAt, now = new Date(), label = 'Today', r
         {right ?? <Text style={[{ fontSize: 12, fontWeight: '700', color: t.q.ink }, NUMS]}>Now {clock}</Text>}
       </View>
       <View
-        accessibilityLabel={`Open ${opensAt} to ${closesAt}, now ${clock}`}
+        accessibilityLabel={`Open ${opensAt} to ${closesAt}, now ${clock}`
+          + (overMinutes != null && overMinutes > 0 ? `, running about ${overMinutes} minutes over` : "")}
         style={{ height: 6, borderRadius: 3, backgroundColor: t.q.muted, marginTop: 10, overflow: 'hidden' }}>
         <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${pct}%`, borderRadius: 3, backgroundColor: t.q.primary }} />
       </View>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 7 }}>
         <Mono size={10.5} color={t.q.ink60} weight="400">{opensAt}</Mono>
-        <Mono size={10.5} color={t.q.ink60} weight="400">{closesAt}</Mono>
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+          {overMinutes != null && overMinutes > 0 && (
+            <Text style={{ fontSize: 11, fontWeight: '700', color: t.q.amber }}>+{overMinutes} over</Text>
+          )}
+          <Mono size={10.5} color={t.q.ink60} weight="400">{closesAt}</Mono>
+        </View>
       </View>
     </View>
   )
@@ -481,8 +604,9 @@ export function StatStrip({ children }: { children: ReactNode }) {
  * findable without reading the labels.
  *
  * `blockingIndex` marks a step the patient is stuck at rather than progressing
- * through -- an unpaid booking sits at "Paid" and goes no further. It is drawn
- * in amber, because painting it teal would say the step is done.
+ * through -- a booking waiting on the hospital's decision sits at "Approved"
+ * and goes no further. It is drawn in amber, because painting it teal would say
+ * the step is done.
  */
 export function Journey({ steps, activeIndex, blockingIndex, label = 'Your visit', flat }: {
   steps: string[]
@@ -605,10 +729,166 @@ export function CardAction({ label, onPress, first }: { label: string; onPress?:
     <Pressable
       onPress={onPress} accessibilityRole="button"
       style={({ pressed }) => [
-        { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderLeftWidth: first ? 0 : 1, borderLeftColor: t.q.line },
+        { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderLeftWidth: first ? 0 : 1, borderLeftColor: t.q.line },
         pressed && { backgroundColor: t.q.muted },
       ]}>
       <Text style={{ fontSize: 14, fontWeight: '700', color: t.q.primary }}>{label}</Text>
+    </Pressable>
+  )
+}
+
+/**
+ * A pickable option drawn as its own bordered card.
+ *
+ * The handoff uses this on 25 screens -- the kind of care to book, the type of
+ * caregiver, a triage level, a payment method -- wherever a choice is between
+ * a handful of things that each need a line of explanation. It is deliberately
+ * not `Row` inside one `Card`: rows in a shared container read as a list to
+ * scroll, and these are alternatives to weigh. Separate cards with their own
+ * edges say "pick one of these" without a word of instruction.
+ *
+ * Selection moves both the ground and the border, not just one. A tint alone is
+ * easy to miss on a bright screen outdoors, and a border alone disappears for
+ * anyone who cannot separate teal from grey at 1px. `aria-selected` carries it
+ * for a screen reader, which is the only channel that works regardless.
+ *
+ * `meta` is right-aligned and capped narrow because it holds a price, and a
+ * price that grows into the title's line pushes the title into an ellipsis --
+ * the title is what the choice is, so it wins the space.
+ */
+export function ChoiceCard({
+  icon, iconTone, title, sub, meta, selected, onPress, disabled,
+}: {
+  icon?: React.ComponentProps<typeof Ionicons>['name']
+  iconTone?: PillTone
+  title: string
+  sub?: string
+  /** A price or other short qualifier, right-aligned. */
+  meta?: string
+  selected?: boolean
+  onPress?: () => void
+  disabled?: boolean
+}) {
+  const { theme: t } = useTheme()
+  return (
+    <Pressable
+      onPress={disabled ? undefined : onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: !!selected, disabled: !!disabled }}
+      accessibilityLabel={[title, sub, meta].filter(Boolean).join('. ')}
+      style={({ pressed }) => [{
+        flexDirection: 'row', alignItems: 'center', gap: 12,
+        minHeight: 60, paddingHorizontal: 12, paddingVertical: 10,
+        borderRadius: 14, borderWidth: 1,
+        backgroundColor: selected ? t.q.selSolid : t.q.surface,
+        borderColor: selected ? t.q.primary : t.q.line,
+        opacity: disabled ? 0.5 : 1,
+      }, pressed && !disabled && { transform: [{ scale: t.brand.motion.pressScale }] }]}>
+      {!!icon && <RowIcon name={icon} tone={iconTone} />}
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text numberOfLines={1} style={{ fontSize: 14.5, fontWeight: '700', letterSpacing: -0.15, color: t.q.ink }}>
+          {title}
+        </Text>
+        {!!sub && <Text style={{ fontSize: 12.5, lineHeight: 16, color: t.q.ink60 }}>{sub}</Text>}
+      </View>
+      {!!meta && (
+        <Text style={{ flexShrink: 0, maxWidth: 84, textAlign: 'right', fontSize: 11.5, lineHeight: 14, fontWeight: '700', color: t.q.ink70 }}>
+          {meta}
+        </Text>
+      )}
+    </Pressable>
+  )
+}
+
+/**
+ * The monospaced facts line on a visit card -- day, arrival window, booking
+ * reference.
+ *
+ * Monospaced and tabular because these three are read, compared and read aloud
+ * at a front desk. A reference in a proportional face has to be spelled out
+ * character by character; in mono it can be read in groups. The last item is
+ * dimmed: the reference matters at the desk, not while scanning the card.
+ *
+ * Empty items are dropped rather than rendered as gaps, so a booking with no
+ * window yet does not leave a hole where a time should be.
+ */
+export function VisitMeta({ items }: { items: (string | null | undefined)[] }) {
+  const { theme: t } = useTheme()
+  const shown = items.filter(Boolean) as string[]
+  if (shown.length === 0) return null
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 8 }}>
+      {shown.map((item, i) => {
+        const last = i === shown.length - 1 && shown.length > 1
+        return (
+          <Mono key={item + i} size={13} weight={last ? '400' : '600'} color={last ? t.q.ink60 : t.q.ink}>
+            {item}
+          </Mono>
+        )
+      })}
+    </View>
+  )
+}
+
+/**
+ * The tinted strip across a visit card that carries the live queue.
+ *
+ * This is the handoff's answer to a problem the dark-teal priority tile was
+ * also trying to solve: on a scrolling page of white cards, the one thing most
+ * people opened the app for had no more presence than the hospital list below
+ * it. Inverting the whole card to dark teal fixed that but cost a lot -- it
+ * made the busiest card the heaviest object on the page, and every status
+ * colour inside it needed an inverted twin.
+ *
+ * A tinted strip inside an ordinary white card is the cheaper answer: the card
+ * still reads as a card, and the two numbers that change get the only coloured
+ * ground on the screen. `selSolid` rather than `sel`, because this sits on
+ * `surface` and the alpha version would come out a different shade here than
+ * it does over `bg`.
+ *
+ * `you` and `nowServing` are deliberately separate props rather than a figures
+ * array: there are exactly two numbers, they never mean anything else, and
+ * "now serving" is the one that is allowed to be absent -- between patients
+ * there is genuinely no number, and showing the last one would imply someone
+ * is still in the room.
+ */
+export function QueueStrip({
+  you, nowServing, note, onPress,
+}: {
+  you: string | number
+  /** Null means nobody is in the room right now -- rendered as an em dash. */
+  nowServing?: string | number | null
+  /** The queue in words: "3 ahead · 40-55 min". */
+  note?: string
+  onPress?: () => void
+}) {
+  const { theme: t } = useTheme()
+  const figure = (label: string, value: string | number, color: string) => (
+    <View style={{ gap: 1 }}>
+      <Text style={{ fontSize: 11, color: t.q.onSel }}>{label}</Text>
+      <Text style={[NUMS, { fontSize: 26, fontWeight: '800', letterSpacing: -0.6, color }]}>{value}</Text>
+    </View>
+  )
+  const body = (
+    <>
+      {figure('You', you, t.q.ink)}
+      {figure('Now serving', nowServing ?? '—', t.q.primary)}
+      {!!note && <Text style={{ flex: 1, fontSize: 13, lineHeight: 17, color: t.q.ink70 }}>{note}</Text>}
+      {!!onPress && <Ionicons name="chevron-forward" size={18} color={t.q.primary} />}
+    </>
+  )
+  const style: ViewStyle = {
+    flexDirection: 'row', alignItems: 'center', gap: 14,
+    paddingHorizontal: 16, paddingVertical: 12,
+    backgroundColor: t.q.selSolid,
+  }
+  if (!onPress) return <View style={style}>{body}</View>
+  return (
+    <Pressable
+      onPress={onPress} accessibilityRole="button"
+      accessibilityLabel={`You are number ${you}. Now serving ${nowServing ?? 'nobody'}.${note ? ' ' + note : ''}`}
+      style={({ pressed }) => [style, pressed && { opacity: 0.85 }]}>
+      {body}
     </Pressable>
   )
 }
@@ -633,11 +913,77 @@ export function BottomBar({ children, meta }: { children: ReactNode; meta?: Reac
   )
 }
 
+/**
+ * A sheet that rises from the bottom edge to inspect or act on one row.
+ *
+ * The phone form of the slide-over drawer the hospital surfaces use on the web
+ * dashboard, and it exists for the same reason: a list of bookings is a working
+ * table, and opening one must not throw away the operator's place in it, their
+ * scroll position or their filter. A pushed screen does all three.
+ *
+ * The backdrop and the hardware back button both dismiss. Content scrolls, so a
+ * sheet with many actions stays reachable on a short screen, and the bottom
+ * inset is honoured so the last action is never under the home indicator.
+ */
+export function Sheet({ title, sub, onClose, children }: {
+  title: string
+  sub?: string | null
+  onClose: () => void
+  children: ReactNode
+}) {
+  const { theme: t } = useTheme()
+  const insets = useSafeAreaInsets()
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(11,17,20,0.45)' }}>
+        {/* Tapping away closes. Rendered as a sibling that fills the space above
+            the sheet rather than wrapping it, so a tap inside the sheet cannot
+            bubble out and dismiss the thing the operator is using. */}
+        <Pressable
+          onPress={onClose} accessibilityLabel="Close" accessibilityRole="button"
+          style={{ flex: 1 }} />
+        <View style={{
+          backgroundColor: t.q.surface,
+          borderTopLeftRadius: 20,
+          borderTopRightRadius: 20,
+          borderTopWidth: 1,
+          borderColor: t.q.line,
+          maxHeight: '86%',
+          paddingBottom: insets.bottom,
+        }}>
+          <View style={{ alignItems: 'center', paddingTop: 8, paddingBottom: 4 }}>
+            <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: t.q.line }} />
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 12 }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text numberOfLines={2} style={{ fontSize: 18, fontWeight: '700', letterSpacing: -0.27, color: t.q.ink }}>
+                {title}
+              </Text>
+              {!!sub && <Text style={{ fontSize: 12.5, lineHeight: 17, color: t.q.ink60 }}>{sub}</Text>}
+            </View>
+            <IconBtn name="close" label="Close" onPress={onClose} size={22} />
+          </View>
+          <Hair inset={0} />
+          <ScrollView contentContainerStyle={{ paddingBottom: 14 }}>{children}</ScrollView>
+        </View>
+      </View>
+    </Modal>
+  )
+}
+
 /** Segmented control. White thumb on a recessed tray, as in the handoff. */
-export function Seg<T extends string>({ options, value, onChange }: {
+export function Seg<T extends string>({ options, value, onChange, filled }: {
   options: { key: T; label: string }[]
   value: T
   onChange: (v: T) => void
+  /**
+   * Fills the selected segment with the action colour instead of lifting a
+   * neutral thumb. For a control whose value IS a state the person is in --
+   * on duty, on a break -- rather than a filter over a list: the filled segment
+   * reads as the state being asserted, and it carries the duty colour, so the
+   * control agrees with the screen around it.
+   */
+  filled?: boolean
 }) {
   const { theme: t } = useTheme()
   return (
@@ -656,10 +1002,16 @@ export function Seg<T extends string>({ options, value, onChange }: {
             key={o.key} onPress={() => onChange(o.key)} accessibilityRole="tab"
             accessibilityState={{ selected: on }}
             style={[
-              { flex: 1, minHeight: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: on ? (t.isDark ? t.q.elev : t.q.surface) : 'transparent' },
-              on && !t.isDark && { shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
+              { flex: 1, minHeight: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 9,
+                backgroundColor: on ? (filled ? t.q.primary : t.isDark ? t.q.elev : t.q.surface) : 'transparent' },
+              // No lift on a filled segment: the colour already carries it, and
+              // a shadow under a saturated pill only muddies its edge.
+              on && !filled && !t.isDark && { shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
             ]}>
-            <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: on ? t.q.ink : t.q.ink60 }}>{o.label}</Text>
+            <Text numberOfLines={1} style={{
+              fontSize: 13, fontWeight: filled && on ? '700' : '600',
+              color: on ? (filled ? t.q.onPrimary : t.q.ink) : t.q.ink60,
+            }}>{o.label}</Text>
           </Pressable>
         )
       })}
@@ -706,6 +1058,8 @@ export function Notice({ children, tone = 'amber', icon }: {
     green: [q.greenBg, q.green],
     amber: [q.amberBg, q.amber],
     red: [q.redBg, q.red],
+    blue: [q.blueBg, q.blue],
+    plum: [q.plumBg, q.plum],
     neutral: [q.muted, q.ink70],
   }
   const [bg, fg] = map[tone]

@@ -1,8 +1,14 @@
 /**
  * The handoff's bottom tab bar, which react-navigation's default cannot draw:
- * the selected tab is marked by a 2px rule along the TOP edge of its own cell,
- * not by a tint or an indicator pill. Everything else (60px cells, 10.5px
- * labels, 500 -> 700 on selection) is read off the handoff markup.
+ * the selected tab is marked by a short indicator centred on the TOP edge of
+ * its own cell, not by a tint or a pill behind the icon.
+ *
+ * The indicator used to be a 2px rule running the full width of the cell. The
+ * handoff shortened it to 32px and rounded its lower corners, which is a real
+ * improvement rather than a detail: a full-width rule on a four-tab bar covers
+ * a quarter of the screen, so a row of them reads as a segmented control and
+ * the eye has to work out which segment is lit. A short mark under the icon
+ * points at one thing.
  *
  * Pass it as the navigator's `tabBar`:
  *   <Tab.Navigator tabBar={props => <QTabBar {...props} />}>
@@ -46,9 +52,23 @@ const ICONS: Record<string, [string, string]> = {
   AdminProfile: ['person-outline', 'person'],
 }
 
+/**
+ * Label size by how many tabs share the width.
+ *
+ * The handoff sets 12px on the patient and ambulance bars (4 and 3 tabs) and
+ * 11px on the doctor and hospital ones (5 tabs each). Deriving it from the
+ * count rather than hard-coding it per app means a bar that gains a tab
+ * shrinks its labels on its own, instead of silently truncating "Appointments"
+ * to "Appointm…" on a narrow phone.
+ */
+function labelSize(tabs: number) {
+  return tabs >= 5 ? 11 : 12
+}
+
 export function QTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const { theme: t } = useTheme()
   const insets = useSafeAreaInsets()
+  const size = labelSize(state.routes.length)
   return (
     <View
       accessibilityRole="tablist"
@@ -87,9 +107,18 @@ export function QTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
               alignItems: 'center',
               justifyContent: 'center',
               gap: 4,
-              borderTopWidth: 2,
-              borderTopColor: on ? t.q.primary : 'transparent',
             }}>
+            {on && (
+              <View
+                aria-hidden
+                style={{
+                  position: 'absolute', top: 0, alignSelf: 'center',
+                  width: 32, height: 3,
+                  borderBottomLeftRadius: 3, borderBottomRightRadius: 3,
+                  backgroundColor: t.q.primary,
+                }}
+              />
+            )}
             <View>
               <Ionicons
                 name={(on ? active : idle) as React.ComponentProps<typeof Ionicons>['name']}
@@ -106,7 +135,7 @@ export function QTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
             </View>
             <Text
               numberOfLines={1}
-              style={{ fontSize: 10.5, fontWeight: on ? '700' : '500', color: on ? t.q.primary : t.q.ink60 }}>
+              style={{ fontSize: size, fontWeight: on ? '700' : '500', color: on ? t.q.primary : t.q.ink60 }}>
               {label}
             </Text>
           </Pressable>

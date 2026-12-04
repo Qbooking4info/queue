@@ -5,6 +5,7 @@ import { Errors } from '@/lib/api-error'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { fmtLocalDate } from '@/lib/dashboard-utils'
 import { checkInAppointment } from '@/lib/appointment-checkin'
+import { AUTH_CORS_HEADERS, corsOptions } from '@/lib/cors'
 import { randomBytes } from 'crypto'
 
 // Only auto-links (or surfaces via lookup) a patient who has an existing
@@ -35,11 +36,36 @@ async function findLinkablePatient(
   return (count ?? 0) > 0 ? user : null
 }
 
+// Called cross-origin by the hospital app (and the doctors app) -- a POST
+// carrying Authorization and Content-Type is a non-simple request, so the
+// browser sends a preflight OPTIONS and refuses the real call unless the
+// Allow-* headers come back. Without this the front desk's "Add to queue" tap
+// failed with a bare "Failed to fetch" before the request ever reached the
+// handler: no server log, no DB row, nothing to diagnose from. Every sibling
+// route the apps call already does this (appointments/refer, [id]/vitals,
+// [id]/self-check-in); this one was simply missed.
+export async function OPTIONS() {
+  return corsOptions()
+}
+
+function withCors(res: NextResponse) {
+  for (const [k, v] of Object.entries(AUTH_CORS_HEADERS)) res.headers.set(k, v)
+  return res
+}
+
+export async function GET(req: NextRequest) {
+  return withCors(await handleGET(req))
+}
+
+export async function POST(req: NextRequest) {
+  return withCors(await handlePOST(req))
+}
+
 // GET — look up a registered patient by patient_number or phone, scoped to
 // patients who have previously booked with the caller's own hospital.
 // super_admin excluded: patient contact details are PHI and super_admin
 // has no operational need to query individual patients.
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const auth = await requireRole(['hospital_admin', 'clinic_admin', 'front_desk'], req)
   if (auth instanceof NextResponse) return auth
   const { caller } = auth
@@ -74,7 +100,7 @@ export async function GET(req: NextRequest) {
 
 // POST — front desk creates a walk-in appointment.
 // super_admin excluded: walk-in intake creates patient records (PHI).
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const auth = await requireRole(['hospital_admin', 'clinic_admin', 'front_desk'], req)
   if (auth instanceof NextResponse) return auth
   const { caller } = auth

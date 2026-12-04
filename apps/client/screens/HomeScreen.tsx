@@ -6,19 +6,27 @@ import { useTheme } from '@queue/shared/contexts/ThemeContext'
 import { useAuth } from '@queue/shared/contexts/AuthContext'
 import { useLocation, distanceKm } from '@queue/shared/contexts/LocationContext'
 import {
-  getHospitals, getNextAppointment, getActiveQueueAppointment,
+  getHospitals, getNextAppointment, getActiveQueueAppointment, countUpcomingAppointments,
   getQueuePositionBounds, getCompletedAppointments,
 } from '@queue/shared/lib/api'
 import { supabase } from '@queue/shared/lib/supabase'
 import { toDisplayHospital } from '@queue/shared/lib/adapters'
 import { haptics } from '@queue/shared/lib/haptics'
 import { readCache, writeCache } from '@queue/shared/lib/cache'
-import { formatWait } from '@queue/shared/lib/waitTime'
+import { formatWait, isWaitStale, formatQueueStanding } from '@queue/shared/lib/waitTime'
 import { todayLocalDate } from '@queue/shared/lib/format'
+import { isAwaitingDecision } from '@queue/shared/lib/approval'
+import { appointmentPill } from '@queue/shared/lib/appointmentPill'
+import { getCarePlanSummary, type CarePlanSummary } from '@queue/shared/lib/carePlanSummary'
+import { loadPlans, promptsFor, appointmentPrompts, type Prompt } from '@queue/shared/lib/carePlanDue'
+import { FloatingPrompts } from '@queue/shared/components/care'
 import { SkeletonCard } from '@queue/shared/components/ui/Skeleton'
+import { Ionicons } from '@expo/vector-icons'
+import { QueueMark } from '@queue/shared/components/ui/QueueMark'
 import {
   Screen, AppBar, Body, Card, CardLabel, CardActions, CardAction, SectionHead,
-  Row, Hair, Pill, Mono, Btn, SearchField, IconBtn, Initials, Empty, NUMS,
+  Row, Hair, Btn, SearchField, IconBtn, Initials, Empty, Pill, Mono,
+  VisitMeta, QueueStrip,
   type PillTone,
 } from '@queue/shared/components/q'
 import type { AppointmentWithRelations } from '@queue/shared/lib/api'
@@ -33,13 +41,20 @@ import type { DisplayHospital } from '@queue/shared/components/hospital/Hospital
  * telling a patient who has paid that they have not is the worse error.
  */
 function statusPill(a: AppointmentWithRelations, paid?: boolean): { label: string; tone: PillTone; solid?: boolean } {
-  if (a.status === 'checked_in') return { label: 'Checked in', tone: 'teal' }
-  if (a.status === 'in_progress') return { label: 'With the doctor', tone: 'teal', solid: true }
-  if (a.status === 'pending' || a.approval_status === 'pending') return { label: 'Awaiting approval', tone: 'amber', solid: true }
-  if (paid === false) return { label: 'Pay to hold', tone: 'amber', solid: true }
-  if (a.status === 'confirmed') return { label: 'Confirmed', tone: 'green' }
-  if (a.status === 'completed') return { label: 'Seen', tone: 'neutral' }
-  return { label: a.status.replace(/_/g, ' '), tone: 'neutral' }
+  // Was a second, subtly different copy of the Appointments screen's ladder,
+  // with the same ordering fault: `paid === false` sat above `completed`, so a
+  // closed booking with no payment row read "Pay to hold". Both screens now
+  // share one vocabulary -- see lib/appointmentPill.ts for the ordering and
+  // why outcomes outrank requests.
+  return appointmentPill(
+    {
+      status: a.status,
+      approval_status: (a as any).approval_status,
+      appointment_date: a.appointment_date,
+    },
+    paid,
+    todayLocalDate(),
+  )
 }
 
 function dayLabel(iso: string) {
@@ -67,12 +82,31 @@ export function HomeScreen({ navigation }: Props) {
   const { coords } = useLocation()
   const [hospitals, setHospitals] = useState<(DisplayHospital & { distanceKm?: number })[]>([])
   const [nextAppt, setNextAppt] = useState<AppointmentWithRelations | null>(null)
+  /** Everything still to come, this card's visit included. See the card below. */
+  const [upcomingCount, setUpcomingCount] = useState(0)
   const [activeAppt, setActiveAppt] = useState<AppointmentWithRelations | null>(null)
   const [virtualDoctors, setVirtualDoctors] = useState<number | null>(null)
   const [results, setResults] = useState<any[]>([])
   const [unread, setUnread] = useState(0)
   const [ahead, setAhead] = useState<number | null>(null)
   const [wait, setWait] = useState<number | null>(null)
+  // The rest of what the queue endpoint already returns. The tile is now the
+  // patient's whole queue status, so it reads every figure the Live queue
+  // screen reads rather than two of them.
+  const [nowServing, setNowServing] = useState<number | null>(null)
+  const [emergencies, setEmergencies] = useState<number | null>(null)
+  const [asOf, setAsOf] = useState<string | null>(null)
+  const [carePlan, setCarePlan] = useState<CarePlanSummary | null>(null)
+  /**
+   * What the app is asking the patient for right now -- a dose to tick, a
+   * reading to enter, an appointment to confirm -- shown as a card floating
+   * over this screen rather than only as a notification.
+   *
+   * Loaded alongside everything else on this screen and never blocking it: a
+   * care-plan failure must not cost the patient their queue position tile, so
+   * the prompt list resolves to empty rather than throwing.
+   */
+  const [prompts, setPrompts] = useState<Prompt[]>([])
   const [paid, setPaid] = useState<boolean | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -81,11 +115,16 @@ export function HomeScreen({ navigation }: Props) {
   const load = useCallback(async () => {
     setFailed(false)
     try {
-      const [raw, appt, active, docs] = await Promise.all([
+      const [raw, appt, active, upcoming, docs, plan] = await Promise.all([
         getHospitals(),
         user ? getNextAppointment(user.id) : Promise.resolve(null),
         user ? getActiveQueueAppointment(user.id) : Promise.resolve(null),
+        user ? countUpcomingAppointments(user.id) : Promise.resolve(0),
         supabase.from('doctors').select('id', { count: 'exact', head: true }).eq('accepts_virtual', true).eq('is_active', true),
+        // Second page of the priority carousel. It resolves to null rather than
+        // throwing, so a care-plan outage cannot take the patient's own
+        // appointment off the screen with it.
+        user ? getCarePlanSummary() : Promise.resolve(null),
       ])
       const mapped = raw.map(h => {
         const dh = toDisplayHospital(h) as DisplayHospital & { distanceKm?: number }
@@ -97,8 +136,30 @@ export function HomeScreen({ navigation }: Props) {
       setHospitals(mapped)
       setNextAppt(appt)
       setActiveAppt(active)
+      setUpcomingCount(upcoming)
       setVirtualDoctors(docs.count ?? null)
-      writeCache(user?.id, 'home', { hospitals: mapped, nextAppt: appt, activeAppt: active, virtualDoctors: docs.count ?? null })
+      setCarePlan(plan)
+      writeCache(user?.id, 'home', {
+        hospitals: mapped, nextAppt: appt, activeAppt: active, upcomingCount: upcoming,
+        virtualDoctors: docs.count ?? null, carePlan: plan,
+      })
+
+      // The floating prompt's queue: care-plan occurrences whose time has come
+      // and gone unticked, then appointments inside the reminder window that
+      // have not been answered. Tasks first -- they take one tap -- and the
+      // appointment question after, since it is the one that can wait.
+      if (user) {
+        try {
+          const { plans, times, logs } = await loadPlans()
+          const tasks = promptsFor(plans, times, logs)
+          const appts = await appointmentPrompts(user.id)
+          setPrompts([...tasks, ...appts])
+        } catch {
+          // A prompt that cannot be built is a prompt that is not shown. It
+          // must never be the reason this screen fails.
+          setPrompts([])
+        }
+      }
 
       if (user) {
         const { count } = await supabase.from('notifications').select('*', { count: 'exact', head: true })
@@ -126,9 +187,14 @@ export function HomeScreen({ navigation }: Props) {
       // Live queue figures for the card. Only meaningful once checked in.
       if (active) {
         const b = await getQueuePositionBounds(active.id)
-        if (b.ok) { setAhead(b.aheadOfYou); setWait(b.estimatedWait) }
+        if (b.ok) {
+          setAhead(b.aheadOfYou); setWait(b.estimatedWait)
+          setNowServing(b.nowServing)
+          setEmergencies(b.emergenciesAhead); setAsOf(b.asOf)
+        }
       } else {
         setAhead(null); setWait(null)
+        setNowServing(null); setEmergencies(null); setAsOf(null)
       }
     } catch {
       setFailed(true)
@@ -143,8 +209,10 @@ export function HomeScreen({ navigation }: Props) {
       if (!c) return
       setHospitals(h => h.length ? h : c.hospitals ?? [])
       setNextAppt(a => a ?? c.nextAppt ?? null)
+      setUpcomingCount(n => n || c.upcomingCount || 0)
       setActiveAppt(a => a ?? c.activeAppt ?? null)
       setVirtualDoctors(v => v ?? c.virtualDoctors ?? null)
+      setCarePlan(p => p ?? c.carePlan ?? null)
       setLoading(false)
     })
   }, [user?.id])
@@ -153,10 +221,59 @@ export function HomeScreen({ navigation }: Props) {
 
   async function onRefresh() { setRefreshing(true); await load(); setRefreshing(false) }
 
+  // Trimmed first word of the stored name. Falls back to the whole string when
+  // there is no space, which is what a single-word name should do.
+  const firstName = user?.full_name?.trim().split(/\s+/)[0] ?? ''
+
   const visit = activeAppt ?? nextAppt
   const inQueue = !!activeAppt
   const pill = visit ? statusPill(visit, paid) : null
   const waitText = formatWait(wait)
+  const withDoctor = visit?.status === 'in_progress'
+  const virtual = visit?.type === 'virtual'
+  const stale = isWaitStale(asOf)
+  // formatWait returns a sentence ("About 20-25 min"). The queue strip wants
+  // the band alone, so it can sit after the standing as "3 ahead · 20-25 min",
+  // which is how the handoff writes it.
+  const waitBand = waitText?.replace(/^About\s*/, '') ?? null
+
+  // The queue in words, which is where the explanation for a number that moved
+  // belongs: a bare position is the thing that makes a legitimate reorder look
+  // like a purchased jump.
+  const standing = formatQueueStanding(ahead, emergencies)
+
+  /**
+   * The line beside the two numbers in the queue strip.
+   *
+   * Compact by default -- "3 ahead · 20-25 min" -- because it shares a row with
+   * two 26px figures and a chevron. The stale case is the exception and gets the
+   * whole sentence: a number that has quietly stopped moving is the one thing
+   * here a patient could be misled by, and that is worth the extra two lines.
+   */
+  const stripNote = stale
+    ? 'These figures stopped updating. Treat them as older than they look.'
+    : [standing.replace(/\.$/, ''), waitBand].filter(Boolean).join(' · ')
+  const queueNote = withDoctor
+    ? 'It is your turn. Go to the consulting room.'
+    : virtual
+      ? 'Your doctor has started the call. Join from here.'
+      : stale
+        ? 'These figures stopped updating. They are the last ones your phone received, so treat them as older than they look.'
+        : standing.endsWith('…')
+          ? standing
+          : `${standing}.${emergencies ? ' Your number kept its place in the ordinary queue.' : ''}`
+
+  /**
+   * What the patient still has to do before this visit. The last arm is the one
+   * that matters most often: arriving before the slot is allowed, and the front
+   * desk can put an early patient into today's queue, so the tile says so
+   * rather than letting them assume they have to wait for the hour.
+   */
+  const upcomingNote = paid === false
+    ? 'This booking is not paid. Unpaid bookings are released, so pay to keep your arrival window.'
+    : visit && isAwaitingDecision(visit)
+      ? 'The hospital is still reviewing this booking. You will be told as soon as it is approved.'
+      : 'Show your queue pass at the front desk when you arrive. Coming earlier than your slot is fine — the desk can put you in today’s queue.'
 
   return (
     <Screen>
@@ -169,16 +286,35 @@ export function HomeScreen({ navigation }: Props) {
             onPress={() => navigation.navigate('Profile')}
             accessibilityRole="button" accessibilityLabel="Your profile and account settings"
             style={({ pressed }) => pressed ? { transform: [{ scale: 0.97 }] } : null}>
-            <Initials name={user?.full_name} size={44} />
+            <Initials name={user?.full_name} size={52} />
           </Pressable>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ fontSize: 18, fontWeight: '700', letterSpacing: -0.27, color: t.q.ink }}>
-              {user?.full_name ?? 'Your account'}
+            {/* First name only. "Hi, Adaeze Chinwendu Okonkwo-Adeyemi" truncates
+                to nothing useful, and a greeting is the one place a full legal
+                name is never what you want. */}
+            <Text numberOfLines={1} style={{ fontSize: 20, fontWeight: '700', letterSpacing: -0.3, color: t.q.ink }}>
+              {firstName ? `Hi, ${firstName}` : 'Your account'}
             </Text>
-            <Text style={{ fontSize: 13, color: t.q.ink60 }}>
-              Your health hub{user?.patient_code ? ` · ${user.patient_code}` : ''}
-            </Text>
+            {/* The patient's own ID, labelled and monospaced. It is labelled
+                because this is the number they are asked to give a caregiver, a
+                dependent or a doctor to share care progress with, so it has to
+                be recognisable as an ID rather than look like a reference the
+                app generated for itself. */}
+            {!!user?.patient_code ? (
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}>
+                <Text style={{ fontSize: 13, color: t.q.ink60 }}>Patient ID ·</Text>
+                <Mono size={13} weight="600" color={t.q.ink60}>{user.patient_code}</Mono>
+              </View>
+            ) : (
+              <Text style={{ fontSize: 13, color: t.q.ink60 }}>Your health hub</Text>
+            )}
           </View>
+          {/* The mark earns its place here: this is the only screen with no
+              title bar naming the app, and on a phone full of health apps the
+              home screen should say which one this is. Decorative, so it is
+              hidden from the screen reader -- the app name is already the
+              accessibility label of the window. */}
+          <QueueMark size={30} style={{ marginRight: 2 }} />
           <IconBtn name="notifications-outline" label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
             badge={unread > 0} onPress={() => navigation.navigate('Notifications')} />
         </View>
@@ -189,88 +325,175 @@ export function HomeScreen({ navigation }: Props) {
       }>
         <SearchField placeholder="Search doctor, specialty or clinic…" onPress={() => navigation.navigate('Search')} />
 
-        <View style={{ height: 6 }} />
+        {/* The SOS row sits directly under the search, where the handoff puts
+            it. It used to be a card most of the way down the page, below the
+            hospital list -- which is the wrong place for the one control on
+            this screen that is only ever reached in a hurry. */}
+        <Pressable
+          onPress={() => { haptics.heavy(); navigation.navigate('Sos') }}
+          accessibilityRole="button"
+          accessibilityLabel="Emergency. Send an SOS."
+          style={({ pressed }) => [{
+            flexDirection: 'row', alignItems: 'center', gap: 10,
+            marginHorizontal: 16, marginTop: 12,
+            minHeight: 52, borderRadius: 14,
+            paddingLeft: 12, paddingRight: 8,
+            backgroundColor: t.q.redBg,
+            borderWidth: 1, borderColor: `${t.q.red}24`,
+          }, pressed && { transform: [{ scale: t.brand.motion.pressScale }] }]}>
+          <Ionicons name="medkit-outline" size={22} color={t.q.red} />
+          <Text style={{ flex: 1, fontSize: 14, fontWeight: '700', color: t.q.red }}>
+            Emergency? Send an SOS
+          </Text>
+          {/* A filled chip rather than another tinted one: this is the action,
+              and `redFill` is the one red that carries white (5.48:1). */}
+          <View style={{
+            flexDirection: 'row', alignItems: 'center', gap: 6,
+            minHeight: 36, paddingHorizontal: 12, borderRadius: 10,
+            backgroundColor: t.q.redFill,
+          }}>
+            <Ionicons name="call-outline" size={15} color="#FFFFFF" />
+            <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>SOS</Text>
+          </View>
+        </Pressable>
 
+        <View style={{ height: 12 }} />
+
+        {/* The priority carousel.
+            Page one is always whatever the patient is in the middle of -- the
+            visit they have booked, or the queue they are standing in -- and it
+            is drawn on the mark's dark teal rather than on another white card.
+            On a scrolling page of white cards the one thing most people opened
+            the app for was indistinguishable from the hospital list below it.
+            Page two is the care plan, which is a real second reason to open the
+            app but never a reason to displace a visit. */}
+        {/* What the patient is in the middle of.
+            This was a dark-teal tile in a horizontal carousel. The new handoff
+            keeps it an ordinary white card and gives the live numbers their own
+            tinted strip instead -- see QueueStrip in the kit for why that is
+            the better trade. The carousel went with it: there is one card here
+            now, and the care plan has its own row under "For you" below, which
+            is where the handoff puts it. */}
         {loading && !visit ? (
           <View style={{ marginHorizontal: 16 }}><SkeletonCard /></View>
         ) : visit ? (
           <Card>
-            <View style={{ padding: 14, gap: 6 }}>
-              <CardLabel>{inQueue ? 'In the queue' : 'Upcoming appointment'}</CardLabel>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4 }}>
-                <Initials name={visit.doctor?.full_name ?? 'Queue'} size={44} tint="#7C2D12" />
+            <View style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14 }}>
+              <CardLabel>
+                {inQueue ? (withDoctor ? 'With the doctor now' : 'In the queue') : 'Upcoming appointment'}
+              </CardLabel>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 }}>
+                <Initials name={visit.doctor?.full_name ?? 'Queue'} size={46} />
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                   <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '700', letterSpacing: -0.24, color: t.q.ink }}>
                     {visit.doctor?.full_name ?? 'Doctor assigned on arrival'}
                   </Text>
-                  <Text numberOfLines={1} style={{ fontSize: 12.5, lineHeight: 17, color: t.q.ink60 }}>
+                  <Text numberOfLines={2} style={{ fontSize: 12.5, lineHeight: 17, color: t.q.ink60 }}>
                     {[visit.doctor?.specialty?.name, visit.hospital?.name].filter(Boolean).join(' · ') || 'Your visit'}
                   </Text>
                 </View>
                 {!!pill && <Pill label={pill.label} tone={pill.tone} solid={pill.solid} />}
               </View>
-              <View style={{ flexDirection: 'row', gap: 14, marginTop: 8, flexWrap: 'wrap' }}>
-                <Mono size={13}>{dayLabel(visit.appointment_date)}</Mono>
-                {!!startTime(visit) && <Mono size={13}>{startTime(visit)}</Mono>}
-                {!!visit.booking_ref && <Mono size={13} color={t.q.ink60}>{visit.booking_ref}</Mono>}
-              </View>
+
+              <VisitMeta items={[dayLabel(visit.appointment_date), startTime(visit), visit.booking_ref]} />
+
+              {/* This card has always shown one visit, which was the whole
+                  story while a patient could hold only one live booking per
+                  hospital. They can now be booked a course of treatment -- and
+                  the hospital or their doctor can add dates to it from their
+                  own side -- so a patient with three visits ahead would see the
+                  soonest and have no way to know the others existed. One tap to
+                  the list that holds them. */}
+              {upcomingCount > 1 && (
+                <Pressable
+                  onPress={() => navigation.navigate('Appointments')}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${upcomingCount - 1} more appointment${upcomingCount - 1 === 1 ? '' : 's'} booked. Opens your appointments.`}
+                  hitSlop={6}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}
+                >
+                  <Ionicons name="layers-outline" size={14} color={t.q.primary} />
+                  <Text style={{ fontSize: 12.5, fontWeight: '600', color: t.q.primary }}>
+                    {upcomingCount - 1} more {upcomingCount - 1 === 1 ? 'visit' : 'visits'} booked
+                  </Text>
+                  <Ionicons name="chevron-forward" size={13} color={t.q.primary} />
+                </Pressable>
+              )}
+
+              {/* The thing the patient still has to do. Only drawn when they are
+                  not in the queue: once they are, the strip below carries the
+                  live state and this guidance is spent. Amber only when money or
+                  an approval is outstanding -- the ordinary "show your pass"
+                  line is information, not a warning, and tinting it would cry
+                  wolf on every booking. */}
+              {!inQueue && (
+                paid === false || isAwaitingDecision(visit) ? (
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, padding: 10, borderRadius: 10, backgroundColor: t.q.amberBg }}>
+                    <Ionicons name={paid === false ? 'card-outline' : 'time-outline'} size={16} color={t.q.amber} style={{ marginTop: 1 }} />
+                    <Text style={{ flex: 1, fontSize: 12.5, lineHeight: 17, color: t.q.amber }}>{upcomingNote}</Text>
+                  </View>
+                ) : (
+                  <Text style={{ fontSize: 12.5, lineHeight: 17, color: t.q.ink60, marginTop: 10 }}>{upcomingNote}</Text>
+                )
+              )}
             </View>
 
-            {/* The live strip. "Now serving" is deliberately absent: the API
-                reports how many people are ahead of this patient, not which
-                number is currently with the doctor, and a number captioned
-                "now serving" that is really "someone's position" would be a
-                lie the patient can check against the waiting room. */}
+            {/* The live queue. `withDoctor` has no position to show -- the
+                patient is in the room, not in the line -- so it says so in
+                words rather than printing a number that no longer means
+                anything. */}
             {inQueue && (
-              <Row
-                tint
-                onPress={() => navigation.navigate('LiveQueue', { appointmentId: visit.id })}
-                leading={
-                  <View style={{ flexDirection: 'row', gap: 18 }}>
-                    <View>
-                      <Text style={{ fontSize: 11, color: t.q.ink60 }}>You</Text>
-                      <Text style={[{ fontSize: 26, fontWeight: '800', color: t.q.ink }, NUMS]}>
-                        {visit.queue_position ?? '—'}
-                      </Text>
-                    </View>
-                    <View>
-                      <Text style={{ fontSize: 11, color: t.q.ink60 }}>Ahead of you</Text>
-                      <Text style={[{ fontSize: 26, fontWeight: '800', color: t.q.primary }, NUMS]}>
-                        {ahead ?? '—'}
-                      </Text>
-                    </View>
-                  </View>
-                }
-                title=""
-                right={
-                  <Text style={{ flex: 1, fontSize: 13, color: t.q.ink70, textAlign: 'right' }}>
-                    {waitText ? `about ${waitText}` : 'Waiting time updating'}
-                  </Text>
-                }
-                chevron
-              />
+              withDoctor || virtual ? (
+                <View style={{ paddingHorizontal: 16, paddingVertical: 12, backgroundColor: t.q.selSolid }}>
+                  <Text style={{ fontSize: 13.5, lineHeight: 19, fontWeight: '600', color: t.q.primary }}>{queueNote}</Text>
+                </View>
+              ) : (
+                <QueueStrip
+                  you={visit.queue_position ?? '—'}
+                  nowServing={nowServing}
+                  note={stripNote}
+                  onPress={() => navigation.navigate('LiveQueue', { appointmentId: visit.id })}
+                />
+              )
             )}
 
             <CardActions>
-              <CardAction first label="Book new" onPress={() => navigation.navigate('Search')} />
-              <CardAction
-                label={inQueue ? 'Live queue' : 'View booking'}
-                onPress={() => navigation.navigate(
-                  inQueue ? 'LiveQueue' : 'AppointmentDetail',
-                  inQueue ? { appointmentId: visit.id } : { appointment: visit },
-                )}
-              />
+              {virtual && withDoctor ? (
+                <>
+                  <CardAction first label="Join the call"
+                    onPress={() => navigation.navigate('VideoCall', { appointmentId: visit.id, doctorName: visit.doctor?.full_name ?? 'your doctor' })} />
+                  <CardAction label="Details" onPress={() => navigation.navigate('AppointmentDetail', { appointment: visit })} />
+                </>
+              ) : inQueue ? (
+                <>
+                  <CardAction first label="Live queue" onPress={() => navigation.navigate('LiveQueue', { appointmentId: visit.id })} />
+                  <CardAction label="Queue pass" onPress={() => navigation.navigate('QueuePass', { appointmentId: visit.id })} />
+                </>
+              ) : (
+                <>
+                  <CardAction first label="View booking" onPress={() => navigation.navigate('AppointmentDetail', { appointment: visit })} />
+                  <CardAction label="Queue pass" onPress={() => navigation.navigate('QueuePass', { appointmentId: visit.id })} />
+                </>
+              )}
             </CardActions>
           </Card>
         ) : (
+          /* Nothing booked. The slot stays alive rather than collapsing, because
+             "what do I do next" is still the question this card answers. */
           <Card>
-            <Empty
-              icon="calendar-outline"
-              title="No upcoming visit"
-              body="Book a hospital visit, see a doctor online, or browse by specialty."
-            />
+            <View style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4 }}>
+              <CardLabel>Your next step</CardLabel>
+              <Text style={{ fontSize: 16, fontWeight: '700', letterSpacing: -0.24, color: t.q.ink, marginTop: 8 }}>
+                Book your first visit
+              </Text>
+              <Text style={{ fontSize: 12.5, lineHeight: 17, color: t.q.ink60, marginTop: 4 }}>
+                Find a hospital near you, see a doctor from home, or browse by specialty. Your appointment, queue
+                number and care plan all appear here once you have one.
+              </Text>
+            </View>
             <CardActions>
-              <CardAction first label="Book a visit" onPress={() => navigation.navigate('Search')} />
+              <CardAction first label="Book a visit" onPress={() => navigation.navigate('BookType')} />
               <CardAction label="See a doctor online" onPress={() => navigation.navigate('VirtualCare')} />
             </CardActions>
           </Card>
@@ -285,6 +508,49 @@ export function HomeScreen({ navigation }: Props) {
               </View>
             </Card>
           </View>
+        )}
+
+        {/* "For you" -- the handoff's section for things the patient is being
+            nudged to do. The care plan lives here now rather than on a tile of
+            its own: it is a real reason to open the app, but never a reason to
+            displace the visit they have booked.
+
+            The section is only drawn when there is something in it. An empty
+            "For you" card reads as a promise the app failed to keep. */}
+        {!!carePlan && (
+          <>
+            <SectionHead calm title="For you" />
+            <Card>
+              <Row
+                icon={carePlan.due > 0 && carePlan.done < carePlan.due ? 'ellipse-outline' : 'checkmark-done-outline'}
+                iconTone={carePlan.due === 0 || carePlan.done >= carePlan.due ? 'green' : 'amber'}
+                title={carePlan.title}
+                sub={
+                  carePlan.due === 0 ? 'Nothing due today'
+                    : carePlan.done >= carePlan.due ? 'All done today'
+                    : carePlan.nextTask
+                      ? `Next up: ${carePlan.nextTask}`
+                      : `${carePlan.due - carePlan.done} of ${carePlan.due} still to do today`
+                }
+                pill={
+                  carePlan.due === 0 ? undefined
+                    : carePlan.done >= carePlan.due ? 'Done'
+                    : `${carePlan.due - carePlan.done} to go`
+                }
+                pillTone={carePlan.done >= carePlan.due ? 'green' : 'amber'}
+                chevron
+                onPress={() => navigation.navigate('CarePlans')}
+              />
+              <CardActions>
+                <CardAction first label="Tick off today" onPress={() => navigation.navigate('CarePlans')} />
+                {/* The daily-consistency graph. It is reached from here as well
+                    as from Care plans, because "how am I doing" is a different
+                    question from "what is due now" and the patient asks it at
+                    a different moment. */}
+                <CardAction label="See progress" onPress={() => navigation.navigate('CareProgress')} />
+              </CardActions>
+            </Card>
+          </>
         )}
 
         {results.length > 0 && (
@@ -339,19 +605,7 @@ export function HomeScreen({ navigation }: Props) {
 
         <View style={{ height: 12 }} />
 
-        <Card style={{ backgroundColor: t.q.redBg, borderColor: 'transparent' }}>
-          <Row
-            icon="warning-outline" iconTone="red"
-            title="Need help now?"
-            sub="Emergency SOS or an emergency slot"
-            titleColor={t.q.red}
-            subColor={t.q.ink70}
-            chevron
-            onPress={() => { haptics.heavy(); navigation.navigate('Sos') }}
-          />
-        </Card>
-
-        <SectionHead title="Near you" action="See all" onAction={() => navigation.navigate('Search')} />
+        <SectionHead calm title="Near you" action="See all" onAction={() => navigation.navigate('Search')} />
         {loading && hospitals.length === 0 ? (
           <View style={{ marginHorizontal: 16 }}><SkeletonCard /></View>
         ) : hospitals.length === 0 ? (
@@ -374,6 +628,29 @@ export function HomeScreen({ navigation }: Props) {
           </Card>
         )}
       </Body>
+
+      {/* Over the page, not inside it: the patient may be mid-scroll through
+          their queue tile, and a card that pushed the layout down would move
+          the thing they were reading. Dismissals and the one-at-a-time rule
+          live in the component. */}
+      {!!user && prompts.length > 0 && (
+        <FloatingPrompts
+          prompts={prompts}
+          patientId={user.id}
+          onChanged={load}
+          onOpenPlan={() => navigation.navigate('CarePlans')}
+          onOpenAppointment={id => {
+            // AppointmentDetail is given the whole row, not an id -- it reads a
+            // dozen embedded fields off it and has no fetch of its own. The
+            // prompt's appointment is nearly always the one this screen already
+            // loaded, so pass that; otherwise send them to the list, which can
+            // open any of them.
+            const row = [activeAppt, nextAppt].find(a => a?.id === id)
+            if (row) navigation.navigate('AppointmentDetail', { appointment: row })
+            else navigation.navigate('MainTabs', { screen: 'Appointments' })
+          }}
+        />
+      )}
     </Screen>
   )
 }

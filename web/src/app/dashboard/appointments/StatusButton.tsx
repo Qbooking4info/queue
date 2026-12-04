@@ -4,10 +4,16 @@ import { Check, X } from 'lucide-react'
 import { useTheme } from '@/contexts/ThemeContext'
 import { updateAppointmentStatus } from './actions'
 
-// Never called useTheme() -- every color here was a static Tailwind class
-// (text-green-400, bg-blue-500/10, ...), which can't react to the clinical/forest
-// toggle the rest of the dashboard runs on. Same bug as Button.tsx had, just never
-// caught here since this component has no shared adopter to notice it through.
+// Never called useTheme() -- every colour here was a static Tailwind class
+// (`text-green-400`, `bg-blue-500/10`, ...), which can't react to the
+// clinical/forest toggle the rest of the dashboard runs on. Same bug as
+// Button.tsx had, just never caught here since this component has no shared
+// adopter to notice it through.
+//
+// 2026-11-30: those classes now carry CSS variables instead
+// (`text-[var(--success)]`, `bg-[var(--info-bg)]`), which globals.css defines
+// per theme -- so a static class is no longer a static colour, and this
+// component follows the toggle without needing the hook for it.
 export function StatusButton({ appointmentId, currentStatus }: { appointmentId: string; currentStatus: string }) {
   const { theme: C } = useTheme()
   const [pending, startTransition] = useTransition()

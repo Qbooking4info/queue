@@ -93,7 +93,7 @@ export function HospitalProfileScreen({ navigation, route }: Props) {
         {hospital.approval_mode === 'manual' && (
           <Notice tone="amber" icon="clipboard-outline">
             This hospital reviews booking requests by hand. You may be asked to describe your symptoms or
-            upload a referral letter. Nothing is charged until the hospital accepts.
+            upload a referral letter. You pay when you book, and are refunded in full if they decline.
           </Notice>
         )}
         {hospital.requires_referral && (

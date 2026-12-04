@@ -139,7 +139,7 @@ export function CarePlanComposeScreen({ navigation, route }: Props) {
             </View>
           </Card>
 
-          <SectionHead title={`Daily tasks · ${filled.length}`} />
+          <SectionHead title="Daily tasks" meta={String(filled.length)} />
           <Card>
             {tasks.map((x, i) => (
               <View key={x.id}>

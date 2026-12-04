@@ -2,6 +2,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireRole } from '@/lib/supabase/auth-server'
 import { Errors } from '@/lib/api-error'
+import { executeRefund } from '@/lib/refunds'
+import { APPROVABLE_STATUSES, OPEN_APPROVAL } from '@/lib/approval'
 import { todayLocalDate } from '@/lib/dashboard-utils'
 import { notifyPatient } from '@/lib/notify-patient'
 import { checkInAppointment } from '@/lib/appointment-checkin'
@@ -216,7 +218,7 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
       // BH2: guard against re-approving already-decided or closed appointments
       const { data: updated } = await db.from('appointments').update({
         approval_status: 'approved', status: 'confirmed', approval_note: body.note ?? null, updated_at: new Date().toISOString(),
-      }).eq('id', id).eq('approval_status', 'pending_approval').not('status', 'in', '("cancelled","completed")').select('id')
+      }).eq('id', id).eq('approval_status', OPEN_APPROVAL).in('status', APPROVABLE_STATUSES).select('id')
 
       // The guard above is silent on a no-op, so without this check a second
       // approval of an already-decided booking still fell through to
@@ -249,7 +251,7 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
         approval_status: 'rejected', status: 'cancelled', approval_note: body.note,
         cancellation_reason: `Booking rejected: ${body.note}`, cancelled_at: new Date().toISOString(),
         refund_pct: 100, updated_at: new Date().toISOString(),
-      }).eq('id', id).eq('approval_status', 'pending_approval').not('status', 'in', '("cancelled","completed")').select('id')
+      }).eq('id', id).eq('approval_status', OPEN_APPROVAL).in('status', APPROVABLE_STATUSES).select('id')
 
       // Same silent-no-op problem as approve: without this, re-rejecting told
       // the patient again that they were declined and refunded.
@@ -257,11 +259,36 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
 
       const ref = (full as any)?.booking_ref ?? id
       const hospitalName = (full as any)?.hospital?.name ?? 'the hospital'
+
+      // Case 1 of the refund policy, and the reason it exists. Payment is taken
+      // before the booking does, so a rejected booking has almost always been
+      // paid for -- the patient did everything right and got nothing. The money
+      // goes back in full, by the rail it arrived on.
+      //
+      // This used to tell the patient "No payment was taken for this booking",
+      // which was true when booking came first and payment was optional. Saying
+      // it now would be a lie about their money.
+      const refund = await executeRefund(db, id, { trigger: 'not_approved', notify: false })
+      const money =
+        refund.status === 'reversing'
+          ? ' Your payment is being reversed to the card or account you paid with, which usually takes 5 to 10 working days.'
+          : refund.status === 'credited'
+            ? ' Your payment has been credited back to your Queue wallet.'
+            : refund.status === 'already_refunded'
+              ? ' Your payment has already been refunded.'
+              : refund.status === 'failed'
+                ? ' We are returning your payment -- if it has not arrived in a few days, contact the hospital.'
+                : ''
+
       await notifyPatient(
         db, id, 'cancelled', 'Booking Not Approved',
-        `Your booking (${ref}) at ${hospitalName} was not approved. Reason: ${body.note}. No payment was taken for this booking.`,
+        `Your booking (${ref}) at ${hospitalName} was not approved. Reason: ${body.note}.${money}`,
       )
-      return NextResponse.json({ success: true })
+      // A refund that could not be sent is not a failed rejection -- the
+      // booking IS rejected, and hiding that behind a 500 would leave the
+      // hospital tapping Decline again on a booking already declined. It is
+      // surfaced instead, so the caller can show it and it reaches the logs.
+      return NextResponse.json({ success: true, refund })
     }
 
     case 'reschedule': {
@@ -483,7 +510,18 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
           .update({ status: 'ended', ended_at: new Date().toISOString() })
           .eq('appointment_id', id).eq('status', 'active')
       }
-      return NextResponse.json({ success: true })
+
+      // A hospital cancelling a booking it had accepted owes the money back,
+      // whatever the notice -- the patient did nothing wrong. The 24-hour
+      // window is a rule about the PATIENT changing their mind, and applying it
+      // here would charge someone a fee for the hospital's decision. No-show
+      // and completed are untouched: a no-show keeps its 48-hour rebooking
+      // credit instead, and a completed visit was delivered.
+      let refund
+      if (body.status === 'cancelled') {
+        refund = await executeRefund(db, id, { trigger: 'hospital_cancelled' })
+      }
+      return NextResponse.json({ success: true, ...(refund ? { refund } : {}) })
     }
 
     case 'update_consult_notes': {

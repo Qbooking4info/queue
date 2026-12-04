@@ -8,6 +8,7 @@ import { useTheme } from '@queue/shared/contexts/ThemeContext'
 import { useAuth } from '@queue/shared/contexts/AuthContext'
 import { supabase } from '@queue/shared/lib/supabase'
 import { todayLocalDate } from '@queue/shared/lib/format'
+import { DECIDABLE_APPROVAL, APPROVABLE_STATUSES } from '@queue/shared/lib/approval'
 import { SkeletonCard } from '@queue/shared/components/ui/Skeleton'
 import {
   Screen, AppBar, Body, Card, Row, Hair, SectionHead, DayBar, Stat, StatStrip,
@@ -20,6 +21,7 @@ import {
 import { useUnreadMessages } from '@queue/shared/hooks/useUnreadMessages'
 import { useOpenLocumJobs } from '@queue/shared/hooks/useOpenLocumJobs'
 import { compareQueueEntries } from '@queue/shared/lib/queueOrder'
+import { sessionOverrunMinutes } from '@queue/shared/lib/sessionPace'
 
 // Next patient in today's queue: emergencies first, then whoever is checked in, then by position.
 interface NextPatient {
@@ -32,7 +34,7 @@ const rank = (a: NextPatient) => (a.urgency === 'emergency' ? 0 : 10) + (a.statu
 interface Props { navigation: any }
 
 export function DoctorDashboardScreen({ navigation }: Props) {
-  const { theme: t } = useTheme()
+  const { theme: t, duty, setDuty } = useTheme()
   const { user, doctorProfile } = useAuth()
   const [loading, setLoading] = useState(true)
   const [todayCount, setTodayCount] = useState(0)
@@ -42,7 +44,10 @@ export function DoctorDashboardScreen({ navigation }: Props) {
   const [hours, setHours] = useState<DayHours[] | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
-  const [availability, setAvailability] = useState<DoctorAvailability>('on_duty')
+  // Duty lives in the theme context, not here: it re-colours the whole app and
+  // is shown by the banner above every screen, so a second copy on this one
+  // could disagree with what the doctor is being told everywhere else.
+  const availability = duty
   const [next, setNext] = useState<NextPatient | null>(null)
   const [waitingCount, setWaitingCount] = useState(0)
   const [ringing, setRinging] = useState(false)
@@ -66,9 +71,15 @@ export function DoctorDashboardScreen({ navigation }: Props) {
           // Referrals addressed to this doctor that the receiving hospital has
           // not decided yet -- the Inbox tab's own figure, shown here so Home
           // says what is waiting without opening it.
+          // The status filter matters as much as the approval one: a referral
+          // the patient cancelled, or one the nightly sweep marked no_show,
+          // keeps its undecided approval_status. Without it this badge counted
+          // referrals that had already died and the Inbox it points at showed
+          // nothing.
           supabase.from('appointments').select('*', { count: 'exact', head: true })
             .eq('doctor_id', doctorProfile.doctorId).eq('booking_mode', 'referral')
-            .eq('approval_status', 'pending_approval'),
+            .eq('approval_status', DECIDABLE_APPROVAL)
+            .in('status', APPROVABLE_STATUSES),
         )
       }
 
@@ -88,7 +99,7 @@ export function DoctorDashboardScreen({ navigation }: Props) {
       setAvgConsultSecs(stats?.avgConsultSecs ?? null)
       setHours(hrs)
       const av = (availRes as any).data?.availability_status
-      if (av === 'on_duty' || av === 'on_break' || av === 'off_duty') setAvailability(av)
+      if (av === 'on_duty' || av === 'on_break' || av === 'off_duty') setDuty(av)
       setWaitingCount(waiting.length)
       setNext(waiting[0] ?? null)
       setLoading(false)
@@ -100,9 +111,12 @@ export function DoctorDashboardScreen({ navigation }: Props) {
 
   async function changeAvailability(v: DoctorAvailability) {
     const prev = availability
-    setAvailability(v)
+    // Optimistic, because the whole app re-colours on this and a round trip's
+    // worth of delay on a tap reads as a dropped tap. Rolled back on failure so
+    // the colour never outlives the state it is reporting.
+    setDuty(v)
     const err = await setMyAvailability(v)
-    if (err) { haptics.error(); setAvailability(prev); Alert.alert('Availability', err) }
+    if (err) { haptics.error(); setDuty(prev); Alert.alert('Availability', err) }
     else haptics.success()
   }
 
@@ -143,7 +157,12 @@ export function DoctorDashboardScreen({ navigation }: Props) {
       {/* The session bar is the active hospital's opening hours. A hospital that
           has not set hours gets no bar rather than an invented 08:00-18:00 day. */}
       {today_ && !today_.closed && (
-        <DayBar label="Session" opensAt={today_.open.slice(0, 5)} closesAt={today_.close.slice(0, 5)} />
+        <DayBar label="Session" opensAt={today_.open.slice(0, 5)} closesAt={today_.close.slice(0, 5)}
+          overMinutes={sessionOverrunMinutes({
+            closesAt: today_.close.slice(0, 5),
+            avgConsultSecs: avgConsultSecs,
+            waiting: waitingCount,
+          })} />
       )}
 
       {loading && !next && todayCount === 0 ? (
@@ -159,7 +178,7 @@ export function DoctorDashboardScreen({ navigation }: Props) {
                   `doctors.availability_status` and the front desk schedules
                   around it, so collapsing it into on/off would lose it. */}
               <Seg<DoctorAvailability>
-                value={availability} onChange={changeAvailability}
+                value={availability} onChange={changeAvailability} filled
                 options={[
                   { key: 'on_duty', label: 'On duty' },
                   { key: 'on_break', label: 'On a break' },
@@ -249,14 +268,26 @@ export function DoctorDashboardScreen({ navigation }: Props) {
 
           <SectionHead title="Quick actions" />
           <Card>
+            {/* First, because it is the one a doctor reaches for away from a
+                consult. The follow-up button on the consult screen needs an
+                appointment to hang off, which is no help when a patient
+                telephones or a ward round ends with "see her next week". */}
+            <Row icon="calendar-number-outline" title="Book a patient in"
+              sub="Secure a date using their Patient ID"
+              chevron onPress={() => navigation.navigate('BookForPatient')} />
+            <Hair />
             <Row icon="chatbubble-outline" title="Chat consults"
               sub={unread > 0 ? `${unread} unread from your patients` : 'Patients and your hospitals'}
               pill={unread > 0 ? String(unread) : undefined} pillTone="red"
               chevron onPress={() => navigation.navigate('Messages')} />
             <Hair />
+            {/* The Doctor ID rides along with the count, as the handoff draws
+                it: it is the one string a doctor gets asked to read out to a
+                hospital admin, and making them open a screen to find it was a
+                small, daily, avoidable annoyance. */}
             <Row icon="business-outline" title="Hospitals & Doctor ID"
               sub={doctorProfile
-                ? `${doctorProfile.linkedHospitals.length} linked`
+                ? [`${doctorProfile.linkedHospitals.length} linked`, user?.doctor_code].filter(Boolean).join(' · ')
                 : 'Link yourself to a hospital'}
               chevron onPress={() => navigation.navigate('Hospitals')} />
             <Hair />

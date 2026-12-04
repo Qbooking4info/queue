@@ -1,9 +1,57 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { AUTH_CORS_HEADERS, corsOptions } from '@/lib/cors'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getServerUser } from '@/lib/supabase/auth-server'
 import { Errors } from '@/lib/api-error'
 import { resolveAppointmentFee } from '@/lib/fees'
-import { paystackConfigured, initializeTransaction, buildReference } from '@/lib/paystack'
+import { paystackConfigured, initializeTransaction, buildReference, type PaystackChannel } from '@/lib/paystack'
+import { paymentsTestMode, buildTestReference } from '@/lib/payments-test-mode'
+import { settlePaidAppointment } from '@/lib/payments-settle'
+
+// Called cross-origin by the Expo apps. Every request they send carries an
+// Authorization header, which is not CORS-safelisted, so even a GET triggers a
+// preflight OPTIONS -- and a preflight that comes back without the Allow-*
+// headers fails the real request before it is ever sent. The app sees a bare
+// "Failed to fetch" with no status and no server log, which is indistinguishable
+// from the network being down.
+export async function OPTIONS() {
+  return corsOptions()
+}
+
+/**
+ * The rail the patient chose in the app, translated to Paystack's name for it.
+ *
+ * The app offers Queue wallet, card, bank transfer and USSD. Wallet never
+ * reaches this route -- it is settled internally by /api/wallet/pay -- so the
+ * other three are what matter here, and passing one lands the patient on that
+ * tab of the checkout instead of making them choose a second time.
+ *
+ * Returning undefined (unknown method, or HMO, which has no online rail) leaves
+ * Paystack to show every channel the account has enabled, which is the right
+ * default: a channel the account has NOT enabled would otherwise strand the
+ * patient on a checkout page with no way to pay.
+ */
+function channelsFor(method: string | null | undefined): PaystackChannel[] | undefined {
+  switch (method) {
+    case 'card':     return ['card']
+    // Paystack's dedicated-account rail is 'bank_transfer'; 'bank' is the older
+    // direct bank-account debit. Offering both means a patient who picked
+    // "Bank Transfer" gets whichever one this merchant account supports.
+    case 'transfer': return ['bank_transfer', 'bank']
+    case 'ussd':     return ['ussd']
+    default:         return undefined
+  }
+}
+
+function withCors(res: NextResponse) {
+  for (const [k, v] of Object.entries(AUTH_CORS_HEADERS)) res.headers.set(k, v)
+  return res
+}
+
+export async function POST(req: NextRequest) {
+  return withCors(await handlePOST(req))
+}
+
 
 /**
  * POST /api/payments/initialize   { appointmentId }
@@ -14,8 +62,20 @@ import { paystackConfigured, initializeTransaction, buildReference } from '@/lib
  * the database — accepting an amount from the client would let a patient pay ₦1
  * for a ₦20,500 consultation, and the webhook would confirm it.
  */
-export async function POST(req: NextRequest) {
-  if (!paystackConfigured()) {
+async function handlePOST(req: NextRequest) {
+  const body = await req.json().catch(() => ({})) as {
+    appointmentId?: string
+    acceptsSettledWithoutProcessor?: boolean
+  }
+
+  // Test mode needs BOTH: no processor configured (see lib/payments-test-mode.ts)
+  // and a client that understands a settled-without-checkout reply. An older app
+  // build would take the success, find no authorizationUrl, and report a failure
+  // for a payment that had actually gone through -- so those clients keep the
+  // old 503, which they already handle as "pay at the hospital".
+  const testMode = paymentsTestMode() && body.acceptsSettledWithoutProcessor === true
+
+  if (!paystackConfigured() && !testMode) {
     // Explicit rather than a 500: payment is off until keys are configured, and
     // the app should show "pay at the hospital" rather than a broken button.
     return NextResponse.json(
@@ -27,7 +87,7 @@ export async function POST(req: NextRequest) {
   const user = await getServerUser(req)
   if (!user) return Errors.unauthenticated()
 
-  const { appointmentId } = await req.json().catch(() => ({})) as { appointmentId?: string }
+  const { appointmentId } = body
   if (!appointmentId) return Errors.validation('appointmentId is required')
 
   const db = createAdminClient()
@@ -39,8 +99,10 @@ export async function POST(req: NextRequest) {
   // the transaction's identity. Checked here so a missing or malformed address
   // gives a fixable message instead of a generic "could not start the payment"
   // from deep inside the provider call.
+  // Not required in test mode: nothing is sent anywhere, so a patient without
+  // an email on file would be blocked from a payment that has no recipient.
   const email = (caller.email ?? user.email ?? '').trim()
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+  if (!testMode && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
     return Errors.validation('A valid email address is required to pay. Add one to your profile and try again.')
   }
 
@@ -62,7 +124,7 @@ export async function POST(req: NextRequest) {
   }
 
   const { data: appt } = await db
-    .from('appointments').select('status, booking_ref').eq('id', appointmentId).single()
+    .from('appointments').select('status, booking_ref, payment_method').eq('id', appointmentId).single()
   if (!appt) return Errors.notFound('Appointment')
   if (['cancelled', 'completed', 'no_show'].includes(appt.status)) {
     return Errors.validation(`Cannot pay for a ${appt.status} appointment`)
@@ -81,6 +143,62 @@ export async function POST(req: NextRequest) {
 
   if (paid?.length) {
     return NextResponse.json({ alreadyPaid: true })
+  }
+
+  // ── test mode ───────────────────────────────────────────────────────────────
+  // Every check above still ran: the booking exists, it is live, the caller is
+  // the patient or their active caretaker, and the fee came from the database.
+  // Only the processor is absent, so the row is written as settled and the
+  // booking is confirmed exactly as a real payment would confirm it. See
+  // lib/payments-test-mode.ts for why this cannot be reached once a Paystack
+  // key is configured.
+  //
+  // The hospital subaccount is deliberately NOT required here. No money moves,
+  // so there is no revenue to misdirect -- and requiring it would mean no
+  // hospital in the database could be paid at all, which is the state that made
+  // this unreachable in the first place.
+  if (testMode) {
+    const reference = buildTestReference(appointmentId)
+    const now = new Date().toISOString()
+    const { fee } = resolved
+
+    const { error: testInsertErr } = await db.from('payments').insert({
+      appointment_id: appointmentId,
+      patient_id: caller.id,
+      hospital_id: resolved.hospitalId,
+      amount: fee.total,
+      platform_fee: fee.platformFee,
+      hospital_payout: fee.hospitalPayout,
+      currency: 'NGN',
+      status: 'success',
+      paystack_ref: reference,
+      paid_at: now,
+      verified_at: now,
+      // method stays NULL: no instrument was used. The CHECK on that column has
+      // no value meaning "none", and inventing one would record a fiction.
+      webhook_event: 'test-mode.auto-settled',
+      metadata: {
+        booking_ref: appt.booking_ref,
+        simulated: true,
+        simulated_reason: 'No payment processor configured; auto-settled for testing',
+      },
+    } as never)
+    if (testInsertErr) return Errors.internal(testInsertErr.message)
+
+    await settlePaidAppointment(db, appointmentId, {
+      title: 'Payment received',
+      body: 'Your payment has been received and your booking is confirmed.',
+    })
+
+    console.warn('[payments] TEST MODE auto-settled', reference, `${fee.total} NGN`)
+
+    return NextResponse.json({
+      simulated: true,
+      status: 'success',
+      reference,
+      amount: fee.total,
+      breakdown: fee,
+    })
   }
 
   const { data: hospital } = await db
@@ -134,6 +252,7 @@ export async function POST(req: NextRequest) {
         ? `${process.env.NEXT_PUBLIC_SITE_URL}/payment/complete`
         : undefined,
       metadata: { appointment_id: appointmentId, booking_ref: appt.booking_ref },
+      channels: channelsFor((appt as { payment_method?: string | null }).payment_method),
     })
 
     await db.from('payments')

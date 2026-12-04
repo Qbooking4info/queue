@@ -26,6 +26,7 @@ import { Alert } from '@queue/shared/contexts/AlertContext'
 import { SkeletonCard } from '@queue/shared/components/ui/Skeleton'
 import { startConversation } from '@queue/shared/lib/chat'
 import { decideReferral } from '@queue/shared/lib/api'
+import { isAwaitingDecision } from '@queue/shared/lib/approval'
 import {
   Screen, AppBar, Body, Card, Row, Hair, SectionHead, Chip, Empty, Initials,
   Mono, CardLabel, CardActions, CardAction, Pill, Btn, Field, type PillTone,
@@ -139,7 +140,11 @@ export function ReferralInboxScreen({ navigation }: { navigation: any }) {
     load(true)
   }
 
-  const pending = rows.filter(r => r.approval_status === 'pending_approval' && r.status !== 'cancelled')
+  // isAwaitingDecision, not a hand-rolled `status !== 'cancelled'`: that
+  // excluded cancelled referrals but still counted ones the nightly sweep had
+  // marked no_show, and it was a third different definition of "awaiting"
+  // alongside the doctor dashboard's badge and the hospital's own figure.
+  const pending = rows.filter(isAwaitingDecision)
   const shown = rows.filter(r => filter === 'all' || (r.urgency ?? 'routine') === filter)
   const open = shown.filter(r => !['completed', 'cancelled'].includes(r.status))
   const closed = shown.filter(r => ['completed', 'cancelled'].includes(r.status))
@@ -149,7 +154,7 @@ export function ReferralInboxScreen({ navigation }: { navigation: any }) {
     const name = r.patient?.full_name ?? r.walkin_patient_name ?? 'Patient'
     const a = age(r.patient?.date_of_birth)
     const from = r.referring_hospital?.name ?? 'Another hospital'
-    const awaiting = r.approval_status === 'pending_approval' && r.status !== 'cancelled'
+    const awaiting = isAwaitingDecision(r)
     const canMessage = !!r.referring_hospital_id && linkedIds.has(r.referring_hospital_id)
     return (
       <Card key={r.id} style={{ marginTop: 12 }}>
@@ -223,8 +228,14 @@ export function ReferralInboxScreen({ navigation }: { navigation: any }) {
         <CardActions>
           <CardAction first label="Open patient"
             onPress={() => navigation.navigate('PatientDetails', { appointmentId: r.id })} />
+          {/* The handoff's third action on a referral is "Request info" --
+              the answer that is neither yes nor no, which is what a doctor
+              actually wants when a referral arrives without the scan it
+              mentions. It is the same chat thread either way; the label is the
+              whole point, because "Message them" reads as optional and
+              "Request info" reads as the third button it is. */}
           {canMessage && (
-            <CardAction label={busy === r.referring_hospital_id ? 'Opening…' : 'Message them'}
+            <CardAction label={busy === r.referring_hospital_id ? 'Opening…' : awaiting ? 'Request info' : 'Message them'}
               onPress={() => message(r.referring_hospital_id as string)} />
           )}
         </CardActions>
@@ -269,7 +280,7 @@ export function ReferralInboxScreen({ navigation }: { navigation: any }) {
               {open.map(r => card(r))}
               {closed.length > 0 && (
                 <>
-                  <SectionHead title={`Closed · ${closed.length}`} />
+                  <SectionHead title="Closed" meta={String(closed.length)} />
                   {closed.map(r => card(r, true))}
                 </>
               )}

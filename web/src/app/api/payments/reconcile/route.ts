@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'crypto'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { paystackConfigured, verifyTransaction } from '@/lib/paystack'
 import { notifyPatient } from '@/lib/notify-patient'
+import { executeRefund } from '@/lib/refunds'
 
 /**
  * GET|POST /api/payments/reconcile — settle checkouts the webhook never closed.
@@ -49,11 +50,19 @@ export async function POST(req: NextRequest) { return handle(req) }
 
 async function handle(req: NextRequest) {
   if (!authorize(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (!paystackConfigured()) {
-    return NextResponse.json({ skipped: 'payments not configured' })
-  }
 
   const db = createAdminClient()
+
+  // Releasing unpaid holds does not involve the processor at all -- it is the
+  // absence of a payment that decides it -- so it must still run when Paystack
+  // is unconfigured. Otherwise a deployment without keys would accumulate
+  // bookings nobody could pay for and nothing would ever clear them.
+  if (!paystackConfigured()) {
+    return NextResponse.json({
+      skipped: 'payments not configured',
+      released: await releaseUnpaidHolds(db),
+    })
+  }
   const cutoff = new Date(Date.now() - MIN_AGE_MINUTES * 60_000).toISOString()
 
   const { data: stale, error } = await db
@@ -134,5 +143,129 @@ async function handle(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ checked: stale?.length ?? 0, settled, failed, stillOpen, errored })
+  const released = await releaseUnpaidHolds(db)
+  const refunded = await refundExpiredApprovals(db)
+
+  return NextResponse.json({
+    checked: stale?.length ?? 0, settled, failed, stillOpen, errored,
+    released, refunded,
+  })
+}
+
+/**
+ * Cancel bookings that were never paid for.
+ *
+ * Payment comes before the booking now, and the booking row is what holds the
+ * slot while the patient is on the checkout page -- so an abandoned checkout
+ * leaves a real row that nobody paid for. Without this sweep that row keeps the
+ * slot, shows up in the hospital's lists, and is indistinguishable from a
+ * booking someone is coming to.
+ *
+ * It is a sweep rather than a timer inside the request because the patient can
+ * walk away at any point: close the app on the Paystack page, lose signal, pay
+ * on the third attempt forty minutes later. Only the absence of a successful
+ * payment after the hold has expired settles it.
+ *
+ * Deliberately narrow, because cancelling a real booking by mistake is far
+ * worse than leaving a dead one lying around:
+ *
+ *   · status 'pending' only -- a confirmed booking has been paid for (that is
+ *     what confirms it), and a checked-in one has the patient in the building.
+ *   · never an emergency. An emergency booking is confirmed on creation with no
+ *     payment gate at all: nobody is turned away from an emergency over money,
+ *     so nothing here may cancel one.
+ *   · never an HMO booking. Those are settled against the patient's insurer at
+ *     the desk, so "no payment row" is their normal state, not an abandonment.
+ *   · nothing with any payment row that is still pending -- that patient may be
+ *     on the Paystack page right now, and the loop above is already watching it.
+ */
+const HOLD_MINUTES = 45
+
+async function releaseUnpaidHolds(db: ReturnType<typeof createAdminClient>): Promise<number> {
+  const cutoff = new Date(Date.now() - HOLD_MINUTES * 60_000).toISOString()
+
+  const { data: holds } = await db
+    .from('appointments')
+    .select('id, booking_ref, payment_method, urgency, created_at')
+    .eq('status', 'pending')
+    .neq('urgency', 'emergency')
+    .lt('created_at', cutoff)
+    .order('created_at', { ascending: true })
+    .limit(100)
+
+  let released = 0
+  for (const h of (holds ?? []) as unknown as {
+    id: string; booking_ref: string | null; payment_method: string | null
+  }[]) {
+    if (h.payment_method === 'hmo') continue
+
+    const { data: pays } = await db
+      .from('payments')
+      .select('id, status')
+      .eq('appointment_id', h.id)
+      .in('status', ['success', 'pending'])
+      .limit(1)
+    if (pays?.length) continue   // paid, or still paying
+
+    const now = new Date().toISOString()
+    const { data: cancelled } = await db
+      .from('appointments')
+      .update({
+        status: 'cancelled',
+        cancellation_reason: 'Not paid -- the booking was released',
+        cancelled_at: now,
+        refund_pct: 0,
+        updated_at: now,
+      } as never)
+      .eq('id', h.id)
+      .eq('status', 'pending')
+      .select('id')
+    if (!cancelled?.length) continue
+
+    released++
+    await notifyPatient(
+      db, h.id, 'cancelled', 'Booking released',
+      `Your booking ${h.booking_ref ?? ''} was not paid for, so the time has been released. `
+        + 'Nothing was charged. You can book again whenever you are ready.',
+    )
+  }
+  return released
+}
+
+/**
+ * Refund bookings that died waiting for a decision.
+ *
+ * expire_stale_approvals() runs in Postgres and marks these 'expired'; it
+ * cannot reverse a card, and it has no business trying. This is the other half:
+ * an expired booking is case 1 of the refund policy -- the patient paid, waited
+ * and never got an answer -- so the money goes back.
+ *
+ * executeRefund is guarded on the payment row's own status, so a booking swept
+ * here twice refunds once.
+ */
+async function refundExpiredApprovals(db: ReturnType<typeof createAdminClient>): Promise<number> {
+  const { data: expired } = await db
+    .from('appointments')
+    .select('id')
+    .eq('approval_status', 'expired')
+    .eq('refund_pct', 100)
+    .limit(50)
+
+  let refunded = 0
+  for (const e of (expired ?? []) as unknown as { id: string }[]) {
+    const { data: paid } = await db
+      .from('payments')
+      .select('id')
+      .eq('appointment_id', e.id)
+      .eq('status', 'success')
+      .limit(1)
+    if (!paid?.length) continue
+
+    const out = await executeRefund(db, e.id, { trigger: 'not_approved' })
+    if (out.status === 'reversing' || out.status === 'credited') refunded++
+    else if (out.status === 'failed') {
+      console.error('[payments] expired-approval refund failed', e.id, out.error)
+    }
+  }
+  return refunded
 }

@@ -16,10 +16,11 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { View, ActivityIndicator } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { setStatusBarStyle } from 'expo-status-bar'
+import { StatusBar } from 'expo-status-bar'
 
 import { ThemeProvider, useTheme, V4_PALETTES } from '@queue/shared/contexts/ThemeContext'
 import { useQueueFonts } from '@queue/shared/hooks/useQueueFonts'
+import { AppLoading } from '@queue/shared/components/ui/AppLoading'
 import { AppLockGate } from '@queue/shared/components/AppLock'
 import { AlertProvider }               from '@queue/shared/contexts/AlertContext'
 import { AuthProvider, useAuth }       from '@queue/shared/contexts/AuthContext'
@@ -37,6 +38,8 @@ import { SearchScreen }             from './screens/SearchScreen'
 import { AppointmentsScreen }       from './screens/AppointmentsScreen'
 import { ProfileScreen }            from './screens/ProfileScreen'
 import { HospitalProfileScreen }    from './screens/HospitalProfileScreen'
+import { BookTypeScreen }              from './screens/BookTypeScreen'
+import { RequestCaregiverScreen }      from './screens/RequestCaregiverScreen'
 import { BookingFlowScreen }        from './screens/BookingFlowScreen'
 import { DoctorSearchScreen }       from './screens/DoctorSearchScreen'
 import { DoctorProfileScreen }      from './screens/DoctorProfileScreen'
@@ -62,8 +65,16 @@ import { SosScreen }                   from './screens/SosScreen'
 import { SosTriageScreen }             from './screens/SosTriageScreen'
 import { AmbulanceHomeScreen }         from './screens/AmbulanceHomeScreen'
 import { VirtualCareScreen }           from './screens/VirtualCareScreen'
+import { VirtualCareGuidelinesScreen } from './screens/VirtualCareGuidelinesScreen'
 import { MyCareScreen }                from './screens/MyCareScreen'
 import { CarePlansScreen }             from './screens/CarePlansScreen'
+import { TrackVitalsScreen } from './screens/TrackVitalsScreen'
+import { CareProgressScreen }          from './screens/CareProgressScreen'
+import { ShareProgressScreen }         from './screens/ShareProgressScreen'
+import { SharedProgressScreen }        from './screens/SharedProgressScreen'
+import { CaregiverScreen }             from './screens/CaregiverScreen'
+import { CaregiverClientScreen }       from './screens/CaregiverClientScreen'
+import { MyCaregiversScreen }          from './screens/MyCaregiversScreen'
 import { MessagesScreen }              from './screens/MessagesScreen'
 import { ChatScreen }                  from '@queue/shared/screens/ChatScreen'
 import { WalletScreen }                from './screens/WalletScreen'
@@ -156,7 +167,7 @@ function AppStack() {
   return (
     <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
       screenListeners={({ route }) => ({
-        focus: () => setStatusBarStyle(THEMED_STATUS_ROUTES.has(route.name) ? themeStyle : 'light', true),
+        focus: () => StatusBar.setStyle(THEMED_STATUS_ROUTES.has(route.name) ? themeStyle : 'light', true),
       })}>
       <Stack.Screen name="MainTabs"             component={MainTabs} />
       <Stack.Screen name="Search"               component={SearchScreen} />
@@ -176,7 +187,19 @@ function AppStack() {
           to exist as a pushed screen or that avatar leads nowhere. */}
       <Stack.Screen name="Profile"              component={ProfileScreen} />
       <Stack.Screen name="CarePlans"            component={CarePlansScreen} />
+      <Stack.Screen name="CareProgress"         component={CareProgressScreen} />
+      <Stack.Screen name="ShareProgress"        component={ShareProgressScreen} />
+      <Stack.Screen name="SharedProgress"       component={SharedProgressScreen as any} />
+      <Stack.Screen name="Caregiver"            component={CaregiverScreen} />
+      <Stack.Screen name="CaregiverClient"      component={CaregiverClientScreen as any} />
+      <Stack.Screen name="MyCaregivers"         component={MyCaregiversScreen} />
+      <Stack.Screen name="VirtualCareGuidelines" component={VirtualCareGuidelinesScreen as any} />
+      <Stack.Screen name="TrackVitals"          component={TrackVitalsScreen as any} />
       <Stack.Screen name="HospitalProfile"      component={HospitalProfileScreen} />
+      {/* Book care -- the kind of care comes first, then the flow that kind
+          needs. BookingFlow is still the at-the-hospital path. */}
+      <Stack.Screen name="BookType"             component={BookTypeScreen} />
+      <Stack.Screen name="RequestCaregiver"     component={RequestCaregiverScreen} />
       <Stack.Screen name="BookingFlow"          component={BookingFlowScreen} />
       <Stack.Screen name="DoctorSearch"         component={DoctorSearchScreen} />
       <Stack.Screen name="DoctorProfile"        component={DoctorProfileScreen} />
@@ -219,7 +242,7 @@ function PatientAuthStack() {
   const { theme: t } = useTheme()
   return (
     <PatientNav.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
-      screenListeners={{ focus: () => setStatusBarStyle(t.isDark ? 'light' : 'dark', true) }}>
+      screenListeners={{ focus: () => StatusBar.setStyle(t.isDark ? 'light' : 'dark', true) }}>
       <PatientNav.Screen name="Login"    component={LoginScreen} />
       <PatientNav.Screen name="Register" component={RegisterScreen} />
     </PatientNav.Navigator>
@@ -311,7 +334,10 @@ function AppNavigator() {
 
 function App() {
   const fontsReady = useQueueFonts()
-  if (!fontsReady) return null
+  // The brand ground plus a delayed spinner, never a blank page: this used to
+  // `return null`, which on web is a white screen until the font loader gives
+  // up and reads as a crash.
+  if (!fontsReady) return <AppLoading />
   return (
     <ThemeProvider palettes={V4_PALETTES} defaultMode="light">
       <AlertProvider>

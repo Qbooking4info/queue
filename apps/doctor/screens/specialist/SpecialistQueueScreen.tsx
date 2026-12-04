@@ -15,6 +15,7 @@ import {
   type DayHours,
 } from '@queue/shared/lib/api'
 import { compareQueueEntries } from '@queue/shared/lib/queueOrder'
+import { sessionOverrunMinutes } from '@queue/shared/lib/sessionPace'
 import {
   Screen, AppBar, Body, Card, Row, Hair, SectionHead, DayBar, Stat, StatStrip,
   Seg, Btn, BottomBar, Empty, Mono, Notice, type PillTone,
@@ -172,6 +173,23 @@ export function SpecialistQueueScreen({ navigation }: Props) {
   const inConsult = active.find(a => a.status === 'in_progress') ?? null
   const next = active.find(a => a.status !== 'in_progress') ?? null
   const today_ = hours?.find(h => h.day === new Date().getDay())
+  /**
+   * How far past closing time this session is heading, at today's pace.
+   *
+   * The handoff shows this in three places on this screen, which is the point:
+   * a doctor deciding whether to take a walk-in at 13:00 is deciding against
+   * this figure, and it has to be the same figure wherever they happen to be
+   * looking. `now` is the ticking clock the waits already use, so the
+   * projection moves with them rather than freezing at page load.
+   */
+  const overMinutes = tab === 'today' && today_ && !today_.closed
+    ? sessionOverrunMinutes({
+        closesAt: today_.close.slice(0, 5),
+        avgConsultSecs: avgSecs,
+        waiting: waiting.length,
+        now: new Date(now),
+      })
+    : null
 
   async function callIn(a: ApptRow) {
     setRingingId(a.id)
@@ -205,7 +223,7 @@ export function SpecialistQueueScreen({ navigation }: Props) {
           // What the doctor is deciding on: how long this person has been
           // sitting there, not when they were booked.
           waited != null
-            ? (a.requeued_at ? `back ${waited} min ago` : `waited ${waited} min`)
+            ? (a.requeued_at ? `Back from lab ${waited} min ago` : `Waited ${waited} min`)
             : (a.start_time ? a.start_time.slice(0, 5) : null),
           emergency ? 'brought forward' : null,
           a.type === 'virtual' ? 'video' : null,
@@ -234,7 +252,8 @@ export function SpecialistQueueScreen({ navigation }: Props) {
         options={[{ key: 'today', label: "Today's queue" }, { key: 'upcoming', label: 'Upcoming' }]} />
 
       {tab === 'today' && today_ && !today_.closed && (
-        <DayBar label="Session" opensAt={today_.open.slice(0, 5)} closesAt={today_.close.slice(0, 5)} />
+        <DayBar label="Session" opensAt={today_.open.slice(0, 5)} closesAt={today_.close.slice(0, 5)}
+          overMinutes={overMinutes} />
       )}
 
       {loading ? (
@@ -257,9 +276,19 @@ export function SpecialistQueueScreen({ navigation }: Props) {
                     ? `${emergencies.length} emergency`
                     : longestWait != null ? `longest ${longestWait} min`
                     : waiting.length ? 'checked in' : 'nobody checked in'} />
-                <Stat label="Not here yet"
-                  value={active.length - waiting.length}
-                  note="booked, not arrived" last />
+                {/* The handoff's third figure is the overrun, which is the one
+                    a doctor acts on -- "not here yet" is a number they can do
+                    nothing about. It is only shown when there is an honest
+                    projection to make, so the slot falls back to the booked
+                    count rather than standing empty. */}
+                {overMinutes != null ? (
+                  <Stat label="Overrun" value={`+${overMinutes}`} unit="min"
+                    tone="amber" note="at today's pace" last />
+                ) : (
+                  <Stat label="Not here yet"
+                    value={active.length - waiting.length}
+                    note="booked, not arrived" last />
+                )}
               </StatStrip>
             </Card>
           )}
@@ -285,7 +314,8 @@ export function SpecialistQueueScreen({ navigation }: Props) {
             <>
               {active.length > 0 && (
                 <>
-                  <SectionHead title={tab === 'today' ? 'Up next' : 'Upcoming'} />
+                  <SectionHead title={tab === 'today' ? 'Up next' : 'Upcoming'}
+                    meta={tab === 'today' ? `${waiting.length} waiting` : `${active.length}`} />
                   <Card>
                     {active.map((a, i) => (
                       <View key={a.id}>
@@ -299,7 +329,7 @@ export function SpecialistQueueScreen({ navigation }: Props) {
 
               {done.length > 0 && (
                 <>
-                  <SectionHead title={`Seen today · ${done.length}`} />
+                  <SectionHead title="Seen today" meta={String(done.length)} />
                   <Card>
                     {done.map((a, i) => (
                       <View key={a.id}>
@@ -343,6 +373,12 @@ export function SpecialistQueueScreen({ navigation }: Props) {
           </Mono>
           <Text style={{ marginHorizontal: 7, color: t.q.ink60 }}>·</Text>
           <Mono size={12} weight="600">Seen {done.length}</Mono>
+          {overMinutes != null && (
+            <>
+              <Text style={{ marginHorizontal: 7, color: t.q.ink60 }}>·</Text>
+              <Mono size={12} weight="600" color={t.q.amber}>+{overMinutes} min</Mono>
+            </>
+          )}
         </>}>
           {inConsult ? (
             <Btn grow label="Back to consultation" icon="arrow-forward-outline"

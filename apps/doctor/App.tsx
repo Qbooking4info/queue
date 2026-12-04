@@ -11,7 +11,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { View, ActivityIndicator } from 'react-native'
 
 import { ThemeProvider, useTheme, V4_PALETTES } from '@queue/shared/contexts/ThemeContext'
+import { DutyBar } from './components/DutyBar'
 import { useQueueFonts } from '@queue/shared/hooks/useQueueFonts'
+import { AppLoading } from '@queue/shared/components/ui/AppLoading'
 import { AlertProvider }           from '@queue/shared/contexts/AlertContext'
 import { AuthProvider, useAuth, REGISTERED_VIA_DOCTOR } from '@queue/shared/contexts/AuthContext'
 import { LocationProvider }        from '@queue/shared/contexts/LocationContext'
@@ -41,12 +43,13 @@ import { DoctorHospitalsScreen }    from './screens/specialist/DoctorHospitalsSc
 import { DoctorSettingsScreen }     from './screens/specialist/DoctorSettingsScreen'
 import { DoctorMessagesScreen }     from './screens/specialist/DoctorMessagesScreen'
 import { ChatScreen }               from '@queue/shared/screens/ChatScreen'
-import { setStatusBarStyle } from 'expo-status-bar'
+import { StatusBar } from 'expo-status-bar'
 import { useUnreadMessages } from '@queue/shared/hooks/useUnreadMessages'
 import { NoAccessScreen } from '@queue/shared/components/NoAccessScreen'
 import { QTabBar } from '@queue/shared/components/q'
 import { ReferralInboxScreen } from './screens/specialist/ReferralInboxScreen'
 import { PatientDetailsScreen } from './screens/specialist/PatientDetailsScreen'
+import { BookForPatientScreen }        from './screens/specialist/BookForPatientScreen'
 import { usePendingReferrals } from '@queue/shared/hooks/usePendingReferrals'
 
 // react-native-agora is a native module Expo Go cannot load, so the call screen is
@@ -88,7 +91,7 @@ function DoctorAuthStack({ initialRouteName }: { initialRouteName: string }) {
     <AuthStack.Navigator
       initialRouteName={initialRouteName}
       screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
-      screenListeners={{ focus: () => setStatusBarStyle(t.isDark ? 'light' : 'dark', true) }}>
+      screenListeners={{ focus: () => StatusBar.setStyle(t.isDark ? 'light' : 'dark', true) }}>
       <AuthStack.Screen name="Login"          component={LoginScreen} initialParams={LOGIN_PARAMS} />
       <AuthStack.Screen name="DoctorRegister" component={DoctorRegisterScreen} />
     </AuthStack.Navigator>
@@ -103,7 +106,7 @@ function DoctorOnboardingStack() {
     <OnboardStk.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
       // v4 screens sit on the canvas, not under a teal header, so the status-bar
       // icons follow the palette rather than being pinned light.
-      screenListeners={{ focus: () => setStatusBarStyle(t.isDark ? 'light' : 'dark', true) }}>
+      screenListeners={{ focus: () => StatusBar.setStyle(t.isDark ? 'light' : 'dark', true) }}>
       <OnboardStk.Screen name="DoctorOnboarding" component={DoctorOnboardingScreen} />
     </OnboardStk.Navigator>
   )
@@ -137,7 +140,7 @@ function SpecialistStack() {
     <DocStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
       // v4 screens sit on the canvas, not under a teal header, so the status-bar
       // icons follow the palette rather than being pinned light.
-      screenListeners={{ focus: () => setStatusBarStyle(t.isDark ? 'light' : 'dark', true) }}>
+      screenListeners={{ focus: () => StatusBar.setStyle(t.isDark ? 'light' : 'dark', true) }}>
       <DocStack.Screen name="SpecialistTabs"  component={SpecialistTabs} />
       <DocStack.Screen name="Hospitals"       component={DoctorHospitalsScreen as any} />
       <DocStack.Screen name="Settings"        component={DoctorSettingsScreen  as any} />
@@ -157,6 +160,7 @@ function SpecialistStack() {
           clinic session. Reached from Home and from Profile. */}
       <DocStack.Screen name="LocumBoard"      component={LocumBoardScreen as any} />
       <DocStack.Screen name="PatientDetails"  component={PatientDetailsScreen as any} />
+      <DocStack.Screen name="BookForPatient"  component={BookForPatientScreen as any} />
     </DocStack.Navigator>
   )
 }
@@ -200,7 +204,7 @@ function AppNavigator() {
         body="Queue Doctor is for doctors running consultations. Hospital staff should use Queue Hospital, ambulance crews Queue Ambulance, and patients the Queue app."
         onSignOut={() => { void signOut() }} />
     )
-    return <SafeAreaProvider>{content}<OfflineBanner /></SafeAreaProvider>
+    return <SafeAreaProvider><DutyBar />{content}<OfflineBanner /></SafeAreaProvider>
   }
 
   if (!splashDone) {
@@ -249,9 +253,12 @@ function ThemedNav({ children }: { children: React.ReactNode }) {
 
 function App() {
   const fontsReady = useQueueFonts()
-  if (!fontsReady) return null
+  // The brand ground plus a delayed spinner, never a blank page: this used to
+  // `return null`, which on web is a white screen until the font loader gives
+  // up and reads as a crash.
+  if (!fontsReady) return <AppLoading />
   return (
-    <ThemeProvider palettes={V4_PALETTES} defaultMode="dark">
+    <ThemeProvider palettes={V4_PALETTES} defaultMode="dark" dutyPalettes>
       <AlertProvider>
         <AuthProvider>
           <LocationProvider>

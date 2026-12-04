@@ -10,6 +10,7 @@ import {
   type AdminAppointmentRow, type AdminDoctorRow,
 } from '@queue/shared/lib/admin-api'
 import { getHospitalHours, type DayHours } from '@queue/shared/lib/api'
+import { todayLocalDate } from '@queue/shared/lib/format'
 import { supabase } from '@queue/shared/lib/supabase'
 import { useUnreadMessages } from '@queue/shared/hooks/useUnreadMessages'
 import {
@@ -83,9 +84,17 @@ export function AdminDashboardScreen({ navigation }: { navigation: any }) {
 
     // The oldest unapproved booking, not just how many: "3 waiting, oldest 2 h"
     // is the figure that decides whether this is urgent.
+    //
+    // Only bookings that can still be acted on. approval_status alone used to
+    // decide this, which counted every booking that had died with its approval
+    // undecided -- the figure reported work that could not be done, and said so
+    // again the next day. The database now closes those out as 'expired', and
+    // these two filters mean the figure stays honest between sweeps.
     let approvalsQ = supabase.from('appointments')
       .select('created_at')
       .eq('hospital_id', hospitalId).eq('approval_status', 'pending_approval')
+      .in('status', ['pending', 'confirmed', 'checked_in', 'in_progress'])
+      .gte('appointment_date', todayLocalDate())
       .order('created_at', { ascending: true })
     if (isClinicScoped && clinicId) approvalsQ = approvalsQ.eq('clinic_id', clinicId)
 
@@ -255,7 +264,7 @@ export function AdminDashboardScreen({ navigation }: { navigation: any }) {
             />
           </Card>
 
-          <SectionHead title={`Doctors on duty · ${onDutyCount} of ${doctors.length}`} />
+          <SectionHead title="Doctors on duty" meta={`${onDutyCount} of ${doctors.length}`} />
           {doctors.length === 0 ? (
             <Card>
               <Empty icon="medkit-outline" title="No doctors yet"

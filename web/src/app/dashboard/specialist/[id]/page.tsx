@@ -56,33 +56,33 @@ export default async function AppointmentDetailPage({ params }: { params: Promis
   return (
     <div className="flex-1 p-6 max-w-3xl mx-auto w-full">
       <div className="flex items-center gap-3 mb-6">
-        <Link href="/dashboard/specialist" className="text-[#4A6058] hover:text-white transition-colors text-sm inline-flex items-center gap-1"><ArrowLeft size={14} /> Schedule</Link>
-        <span className="text-[#4A6058]">/</span>
-        <span className="text-sm font-mono text-[#7A9089]">{appt.booking_ref}</span>
+        <Link href="/dashboard/specialist" className="text-[var(--text-faint)] hover:text-[var(--foreground)] transition-colors text-sm inline-flex items-center gap-1"><ArrowLeft size={14} /> Schedule</Link>
+        <span className="text-[var(--text-faint)]">/</span>
+        <span className="text-sm font-mono text-[var(--text-muted)]">{appt.booking_ref}</span>
       </div>
 
       {referredBy && (
-        <div className="bg-blue-500/8 border border-blue-500/25 rounded-2xl p-4 mb-6 flex items-start gap-3">
-          <ArrowUpRight size={22} className="text-blue-400 shrink-0 mt-0.5" />
+        <div className="bg-[var(--info-bg)] border border-[var(--info-border)] rounded-2xl p-4 mb-6 flex items-start gap-3">
+          <ArrowUpRight size={22} className="text-[var(--info)] shrink-0 mt-0.5" />
           <div>
-            <div className="font-bold text-blue-400 text-sm">
+            <div className="font-bold text-[var(--info)] text-sm">
               Referred by {[referredBy.title, referredBy.full_name].filter(Boolean).join(' ')}
               {referringClinic?.name ? ` · ${referringClinic.name}` : ''}
               {referringHospital?.name ? ` · ${referringHospital.name}` : ''}
             </div>
             {appt.referral_reason && (
-              <div className="text-xs text-[#7A9089] mt-1">{appt.referral_reason}</div>
+              <div className="text-xs text-[var(--text-muted)] mt-1">{appt.referral_reason}</div>
             )}
           </div>
         </div>
       )}
 
       {isEmergency && (
-        <div className="bg-red-500/10 border border-red-500/30 rounded-2xl p-4 mb-6 flex items-center gap-3">
-          <AlertTriangle size={28} className="text-red-400 shrink-0" />
+        <div className="bg-[var(--danger-bg)] border border-[var(--danger-border)] rounded-2xl p-4 mb-6 flex items-center gap-3">
+          <AlertTriangle size={28} className="text-[var(--danger)] shrink-0" />
           <div>
-            <div className="font-bold text-red-400">Emergency case</div>
-            <div className="text-xs text-[#7A9089] mt-0.5">Flagged for priority — treat and update status as soon as possible.</div>
+            <div className="font-bold text-[var(--danger)]">Emergency case</div>
+            <div className="text-xs text-[var(--text-muted)] mt-0.5">Flagged for priority — treat and update status as soon as possible.</div>
           </div>
         </div>
       )}
@@ -90,23 +90,23 @@ export default async function AppointmentDetailPage({ params }: { params: Promis
       <div className="grid md:grid-cols-5 gap-4">
         {/* Patient Info */}
         <div className="md:col-span-2 flex flex-col gap-3">
-          <div className={`rounded-2xl p-4 border ${isEmergency ? 'bg-red-500/8 border-red-500/30' : 'bg-[#111915] border-white/7'}`}>
+          <div className={`rounded-2xl p-4 border ${isEmergency ? 'bg-[var(--danger-bg)] border-[var(--danger-border)]' : 'bg-[var(--card)] border-[var(--border)]'}`}>
             <div className="flex items-center justify-between mb-3">
-              <h2 className="font-bold text-sm text-[#7A9089] uppercase tracking-wide">Patient</h2>
+              <h2 className="font-bold text-sm text-[var(--text-muted)] uppercase tracking-wide">Patient</h2>
               {isEmergency && (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/15 border border-red-500/30 text-red-400 inline-flex items-center gap-1">
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--danger-bg)] border border-[var(--danger-border)] text-[var(--danger)] inline-flex items-center gap-1">
                   <AlertTriangle size={10} /> EMERGENCY
                 </span>
               )}
             </div>
             <div className={`w-12 h-12 rounded-xl border flex items-center justify-center text-lg font-bold mb-3 ${
-              isEmergency ? 'bg-red-500/15 border-red-500/30 text-red-400' : 'bg-green-500/10 border-green-500/20 text-green-400'
+              isEmergency ? 'bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger)]' : 'bg-[var(--success-bg)] border-[var(--success-border)] text-[var(--success)]'
             }`}>
               {patient?.full_name?.split(' ').map((w: string) => w[0]).join('').slice(0, 2) ?? '?'}
             </div>
             <div className="font-bold text-base">{patientName}</div>
-            {age && <div className="text-sm text-[#7A9089] mt-0.5">{age} yrs · {patient?.gender ?? '—'}</div>}
-            <div className="mt-3 flex flex-col gap-1.5 text-xs text-[#7A9089]">
+            {age && <div className="text-sm text-[var(--text-muted)] mt-0.5">{age} yrs · {patient?.gender ?? '—'}</div>}
+            <div className="mt-3 flex flex-col gap-1.5 text-xs text-[var(--text-muted)]">
               {patient?.phone && <div className="flex items-center gap-1.5"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07A19.5 19.5 0 013.07 9.81 19.79 19.79 0 01.01 1.18a2 2 0 012-2.18h3a2 2 0 012 1.72c.127.96.361 1.903.7 2.81a2 2 0 01-.45 2.11L6.91 6.91a16 16 0 006.18 6.18l1.27-1.27a2 2 0 012.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0122 14z"/></svg>{patient.phone}</div>}
               {patient?.email && <div className="flex items-center gap-1.5"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>{patient.email}</div>}
               {patient?.blood_group && <div className="flex items-center gap-1.5"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2L6 8a6 6 0 009 8 6 6 0 009-8l-6-6z"/></svg>{patient.blood_group}</div>}
@@ -122,8 +122,8 @@ export default async function AppointmentDetailPage({ params }: { params: Promis
             </div>
           </div>
 
-          <div className="bg-[#111915] border border-white/7 rounded-2xl p-4">
-            <h2 className="font-bold text-sm mb-3 text-[#7A9089] uppercase tracking-wide">Appointment</h2>
+          <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4">
+            <h2 className="font-bold text-sm mb-3 text-[var(--text-muted)] uppercase tracking-wide">Appointment</h2>
             <div className="flex flex-col gap-1.5 text-sm">
               {[
                 { label: 'Date',   value: appt.appointment_date },
@@ -132,8 +132,8 @@ export default async function AppointmentDetailPage({ params }: { params: Promis
                 { label: 'Status', value: (appt.status ?? '').split('_').map((w: string) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || '—' },
                 { label: 'Doctor', value: [doctor?.title, doctor?.full_name].filter(Boolean).join(' ') || '—' },
               ].map(r => (
-                <div key={r.label} className="flex justify-between py-1 border-b border-white/5">
-                  <span className="text-[#4A6058]">{r.label}</span>
+                <div key={r.label} className="flex justify-between py-1 border-b border-[var(--border)]">
+                  <span className="text-[var(--text-faint)]">{r.label}</span>
                   <span className="capitalize font-medium">{r.value}</span>
                 </div>
               ))}
@@ -155,47 +155,47 @@ export default async function AppointmentDetailPage({ params }: { params: Promis
           <form action={saveAppointmentNotes} className="flex flex-col gap-4">
             <input type="hidden" name="appointment_id" value={appt.id} />
 
-            <div className="bg-[#111915] border border-white/7 rounded-2xl p-5">
+            <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5">
               <h2 className="font-bold mb-4">Clinical Notes</h2>
 
               <div className="flex flex-col gap-4">
                 <div>
-                  <label className="text-xs text-[#7A9089] mb-1.5 block">Diagnosis</label>
+                  <label className="text-xs text-[var(--text-muted)] mb-1.5 block">Diagnosis</label>
                   <input
                     name="diagnosis"
                     defaultValue={appt.diagnosis ?? ''}
                     placeholder="Primary diagnosis..."
-                    className="w-full bg-[#0A0F0D] border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-green-500/50"
+                    className="w-full bg-[var(--background)] border border-[var(--border-med)] rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-[var(--success-border)]"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs text-[#7A9089] mb-1.5 block">Doctor Notes</label>
+                  <label className="text-xs text-[var(--text-muted)] mb-1.5 block">Doctor Notes</label>
                   <textarea
                     name="doctor_notes"
                     defaultValue={appt.doctor_notes ?? ''}
                     rows={5}
                     placeholder="Clinical observations, treatment plan, follow-up instructions..."
-                    className="w-full bg-[#0A0F0D] border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-green-500/50 resize-none"
+                    className="w-full bg-[var(--background)] border border-[var(--border-med)] rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-[var(--success-border)] resize-none"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs text-[#7A9089] mb-1.5 block">Prescription URL</label>
+                  <label className="text-xs text-[var(--text-muted)] mb-1.5 block">Prescription URL</label>
                   <input
                     name="prescription_url"
                     defaultValue={appt.prescription_url ?? ''}
                     placeholder="https://... (link to prescription file)"
-                    className="w-full bg-[#0A0F0D] border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-green-500/50"
+                    className="w-full bg-[var(--background)] border border-[var(--border-med)] rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-[var(--success-border)]"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs text-[#7A9089] mb-1.5 block">Update Status</label>
+                  <label className="text-xs text-[var(--text-muted)] mb-1.5 block">Update Status</label>
                   <select
                     name="status"
                     defaultValue={appt.status}
-                    className="w-full bg-[#0A0F0D] border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-green-500/50">
+                    className="w-full bg-[var(--background)] border border-[var(--border-med)] rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-[var(--success-border)]">
                     <option value="">— Keep current ({appt.status.replace(/_/g, ' ')}) —</option>
                     {STATUS_OPTS.filter(s => s !== appt.status).map(s => (
                       <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>

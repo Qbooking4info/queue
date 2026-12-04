@@ -15,6 +15,7 @@ import { haptics }  from '@queue/shared/lib/haptics'
 import { DayHours, getSpecialties, SpecialtyRow } from '@queue/shared/lib/api'
 import { statusBadgeColors } from '@queue/shared/lib/statusColors'
 import { fmtLocalDate } from '@queue/shared/lib/format'
+import { isAwaitingDecision } from '@queue/shared/lib/approval'
 
 const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '')
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -317,7 +318,10 @@ export function HospitalClinicDetailScreen({ navigation, route }: Props) {
   // above the analytics nobody scrolled to.
   const subAdmin = staff.find(m => m.role === 'clinic_admin')
   const deskOfficers = staff.filter(m => m.role === 'front_desk' || m.role === 'desk_officer')
-  const pendingCount = appts.filter(a => a.approval_status === 'pending_approval').length
+  // Both columns, not approval_status alone: a booking that was cancelled or
+  // missed keeps its undecided approval_status, and this figure used to count
+  // those -- reporting approvals that could not be made.
+  const pendingCount = appts.filter(isAwaitingDecision).length
 
   return (
     <Screen>
@@ -408,7 +412,7 @@ export function HospitalClinicDetailScreen({ navigation, route }: Props) {
           {/* ── People ───────────────────────────────────────────── */}
           {detailTab === 'people' && (
             <>
-              <SectionHead title={`Doctors · ${doctors.length}`} />
+              <SectionHead title="Doctors" meta={String(doctors.length)} />
               {doctors.length === 0 ? (
                 <Card>
                   <Empty

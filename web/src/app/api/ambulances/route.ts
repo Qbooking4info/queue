@@ -1,7 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { AUTH_CORS_HEADERS, corsOptions } from '@/lib/cors'
 import { requireRole } from '@/lib/supabase/auth-server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { loadHospitalTransports } from '@/lib/hospital-transports'
+
+// Called cross-origin by the Expo apps. Every request they send carries an
+// Authorization header, which is not CORS-safelisted, so even a GET triggers a
+// preflight OPTIONS -- and a preflight that comes back without the Allow-*
+// headers fails the real request before it is ever sent. The app sees a bare
+// "Failed to fetch" with no status and no server log, which is indistinguishable
+// from the network being down.
+export async function OPTIONS() {
+  return corsOptions()
+}
+
+function withCors(res: NextResponse) {
+  for (const [k, v] of Object.entries(AUTH_CORS_HEADERS)) res.headers.set(k, v)
+  return res
+}
+
+export async function GET(req: NextRequest) {
+  return withCors(await handleGET(req))
+}
+
 
 /**
  * GET /api/ambulances
@@ -23,7 +44,7 @@ import { loadHospitalTransports } from '@/lib/hospital-transports'
  * no super_admin case either -- that flow goes through /dashboard/hospitals
  * instead.
  */
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const auth = await requireRole(['hospital_admin', 'front_desk'], req)
   if (auth instanceof NextResponse) return auth
   const { caller } = auth

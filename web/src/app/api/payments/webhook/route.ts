@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { verifyWebhookSignature, verifyTransaction, paystackConfigured } from '@/lib/paystack'
 import { notifyPatient } from '@/lib/notify-patient'
+import { settlePaidAppointment } from '@/lib/payments-settle'
 import { isWalletRef, settleWalletTopup } from '@/lib/wallet'
 
 /**
@@ -176,18 +177,7 @@ export async function POST(req: NextRequest) {
 
   // Payment confirms the booking — but only from a state where that is valid.
   if (payment.appointment_id) {
-    await db.from('appointments')
-      .update({ status: 'confirmed', updated_at: new Date().toISOString() } as never)
-      .eq('id', payment.appointment_id)
-      .in('status', ['pending'])
-
-    await notifyPatient(
-      db,
-      payment.appointment_id,
-      'confirmed',
-      'Payment received',
-      'Your payment has been received and your booking is confirmed.',
-    )
+    await settlePaidAppointment(db, payment.appointment_id)
   }
 
   return NextResponse.json({ received: true })

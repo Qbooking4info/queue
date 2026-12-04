@@ -321,7 +321,7 @@ export function BedsScreen({ navigation }: { navigation: any }) {
                 const freeHere = inWard.filter(b => b.status === 'free').length
                 return (
                   <View key={ward}>
-                    <SectionHead title={`${ward} · ${freeHere} of ${inWard.length} free`} />
+                    <SectionHead title={ward} meta={`${freeHere} of ${inWard.length} free`} />
                     <Card>
                       {inWard.map((bed, i) => {
                         const meta = BED_STATE[bed.status]

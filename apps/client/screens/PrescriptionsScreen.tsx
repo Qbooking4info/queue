@@ -153,7 +153,7 @@ export function PrescriptionsScreen({ navigation }: Props) {
 
               {pending.length > 0 && (
                 <>
-                  <SectionHead title={`Waiting on the laboratory · ${pending.length}`} />
+                  <SectionHead title="Waiting on the laboratory" meta={String(pending.length)} />
                   <Card>
                     {pending.map((o, i) => (
                       <View key={o.id}>

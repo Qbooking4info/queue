@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { EntityAvatar } from '@queue/shared/components/ui/EntityAvatar'
 import { View, Pressable } from 'react-native'
-import { Text } from '@queue/shared/components/ui/Typography'
+import { Text, TextInput } from '@queue/shared/components/ui/Typography'
 import { Alert } from '@queue/shared/contexts/AlertContext'
 import { Ionicons } from '@expo/vector-icons'
 import { useTheme } from '@queue/shared/contexts/ThemeContext'
@@ -13,13 +13,18 @@ import { useAuth }  from '@queue/shared/contexts/AuthContext'
 import { getOrCreateConversation, startConversation } from '@queue/shared/lib/chat'
 import { haptics } from '@queue/shared/lib/haptics'
 import { QueuePositionPicker } from '@queue/shared/components/QueuePositionPicker'
-import { cancelAppointment, getHospitalById, selfCheckIn } from '@queue/shared/lib/api'
+import { cancelAppointment, previewCancellation, getHospitalById, selfCheckIn } from '@queue/shared/lib/api'
 import * as ExpoLocation from 'expo-location'
 import { payForAppointment } from '@queue/shared/lib/payments'
 import { getPaymentForAppointment, shareReceipt, type ReceiptPayment } from '@queue/shared/lib/receipt'
 import { toDisplayHospital } from '@queue/shared/lib/adapters'
 import { supabase } from '@queue/shared/lib/supabase'
 import { fmtDate, fmt12, arrivalWindow, todayLocalDate } from '@queue/shared/lib/format'
+import { appointmentPill } from '@queue/shared/lib/appointmentPill'
+import {
+  recordIntent, intentHistory, INTENT_COPY,
+  type AttendanceIntent, type IntentRecord,
+} from '@queue/shared/lib/appointmentIntent'
 import { addToGoogleCalendar } from '@queue/shared/lib/calendar'
 
 interface Props { navigation: any; route: any }
@@ -117,6 +122,19 @@ export function AppointmentDetailScreen({ navigation, route }: Props) {
   const [showQueuePicker,    setShowQueuePicker]    = useState(false)
   const [myRating,           setMyRating]           = useState<number | null>(null)
   const [ratingBusy,         setRatingBusy]         = useState(false)
+  /**
+   * Whether the patient has said they are coming.
+   *
+   * Read rather than taken from the row passed in: this screen is reached from
+   * a list that was loaded minutes ago, and from the reminder itself, so the
+   * row's attendance_intent may already be stale. Answering the same question
+   * twice is the kind of thing that makes an app feel like it is not listening.
+   */
+  const [intent,             setIntent]             = useState<AttendanceIntent | null>(null)
+  const [intentLoaded,       setIntentLoaded]       = useState(false)
+  const [intentBusy,         setIntentBusy]         = useState<AttendanceIntent | null>(null)
+  const [intentReason,       setIntentReason]       = useState('')
+  const [askingReason,       setAskingReason]       = useState<AttendanceIntent | null>(null)
 
   const approvalStatus  = (raw as any).approval_status ?? 'auto_approved'
   const bookingMode     = (raw as any).booking_mode ?? 'doctor'
@@ -210,39 +228,6 @@ export function AppointmentDetailScreen({ navigation, route }: Props) {
   const canReschedule = (isUpcoming || isMissed) && appt.rescheduleCount < 1
   const showPass    = isUpcoming && !cancelled && !isPendingReview && !isRejected
 
-  const statusColor = {
-    confirmed:   { bg: t.accentBg,  text: t.accent,    border: t.accentBorder },
-    pending:     { bg: '#FEF8E7',   text: '#633806',   border: 'rgba(196,127,0,0.3)' },
-    completed:   { bg: t.inputBg,   text: t.textMuted, border: t.cardBorder },
-    cancelled:   { bg: '#FCEBEB',   text: '#791F1F',   border: 'rgba(163,45,45,0.3)' },
-    checked_in:  { bg: '#E8F4FE',   text: '#1A5A8C',   border: 'rgba(26,90,140,0.3)' },
-    in_progress: { bg: '#FEF0E6',   text: '#7A3A00',   border: 'rgba(122,58,0,0.3)' },
-    no_show:     { bg: '#FCEBEB',   text: '#791F1F',   border: 'rgba(163,45,45,0.3)' },
-  }[cancelled ? 'cancelled' : appt.status as string] ?? { bg: t.accentBg, text: t.accent, border: t.accentBorder }
-
-  const displayStatus = isPendingReview ? 'Pending Review'
-    : isRejected ? 'Rejected'
-    : cancelled ? 'Cancelled'
-    : isMissed ? 'Missed'
-    : appt.status.charAt(0).toUpperCase() + appt.status.slice(1)
-
-  // The pill's tone in the handoff's vocabulary. The old screen carried a
-  // hand-mixed colour per status; these are the same five tones every other
-  // screen uses, so one status cannot read two ways in two places.
-  const statusTone: PillTone = isPendingReview ? 'amber'
-    : isRejected ? 'red'
-    : cancelled || appt.status === 'cancelled' ? 'neutral'
-    : isMissed ? 'red'
-    : appt.status === 'completed' ? 'neutral'
-    : appt.status === 'checked_in' || appt.status === 'in_progress' ? 'teal'
-    : 'green'
-
-  const displayStatusColor = isPendingReview
-    ? { bg: 'rgba(239,159,39,0.12)', text: t.statusBusy.text, border: 'rgba(239,159,39,0.3)' }
-    : isRejected
-    ? { bg: '#FCEBEB', text: '#791F1F', border: 'rgba(163,45,45,0.3)' }
-    : statusColor
-
   // Paid-ness lives in its own table, so an appointment row cannot answer it.
   // undefined means "not known yet" and must never render as unpaid.
   const [isPaid, setIsPaid] = useState<boolean | undefined>(undefined)
@@ -255,6 +240,60 @@ export function AppointmentDetailScreen({ navigation, route }: Props) {
       .then(({ data }) => { if (!cancelledQuery) setIsPaid(!!data) })
     return () => { cancelledQuery = true }
   }, [raw.id])
+
+  // The latest answer, from the table rather than the row. Falls back to the
+  // row's denormalised column if the history read fails, so a network blip
+  // shows the stale answer rather than wrongly asking again.
+  useEffect(() => {
+    let gone = false
+    intentHistory(raw.id)
+      .then((rows: IntentRecord[]) => {
+        if (gone) return
+        setIntent(rows[0]?.intent ?? ((raw as any).attendance_intent ?? null))
+        setIntentLoaded(true)
+      })
+      .catch(() => {
+        if (gone) return
+        setIntent((raw as any).attendance_intent ?? null)
+        setIntentLoaded(true)
+      })
+    return () => { gone = true }
+  }, [raw.id])
+
+  /**
+   * Answer the reminder.
+   *
+   * "I can't come" and "move it" take an optional reason; "I'll be there" does
+   * not, because asking why somebody is coming is absurd and the extra tap
+   * would cost the confirmations this feature exists to collect.
+   */
+  const answerIntent = async (next: AttendanceIntent, reason?: string) => {
+    setIntentBusy(next)
+    const err = await recordIntent(raw.id, next, reason ?? null)
+    setIntentBusy(null)
+    if (err) { Alert.alert('That did not go through', err); return }
+    haptics.success()
+    setIntent(next)
+    setAskingReason(null)
+    setIntentReason('')
+  }
+
+  // The word AND the colour come from the shared vocabulary, so one booking
+  // cannot read "Missed" in red on this screen and "No show" in plum in the
+  // list it was tapped from -- which is what three hand-mixed ladders on three
+  // screens produced. `cancelled` is this screen's optimistic local state after
+  // a cancel the list has not reloaded yet.
+  const pill = appointmentPill(
+    {
+      status: cancelled ? 'cancelled' : raw.status,
+      approval_status: approvalStatus,
+      appointment_date: raw.appointment_date ?? todayLocalDate(),
+    },
+    isPaid,
+    todayLocalDate(),
+  )
+  const displayStatus = pill.label
+  const statusTone: PillTone = pill.tone
 
   async function payNow() {
     setPaying(true)
@@ -311,34 +350,51 @@ export function AppointmentDetailScreen({ navigation, route }: Props) {
   }
 
   const handleCancel = async () => {
-    // Show what is refundable *before* the patient confirms (v3.1: "cancel shows refund
-    // first"). Same policy as cancelAppointment(): >24 h before = 100 %, otherwise 50 %.
+    // What cancelling costs, shown BEFORE the patient confirms.
+    //
+    // The percentage comes from the server (GET on the cancel route), not from
+    // this screen. It used to be computed here from the phone's clock, and the
+    // copy promised a 50% refund inside 24 hours and told the patient to
+    // "contact Queue Support from Profile to receive it" -- a manual process
+    // for a refund that nothing ever sent. Both are untrue now: the policy is
+    // all or nothing at the 24-hour line, and an eligible refund is reversed
+    // automatically to whatever paid for it.
     const { data: paid } = await supabase.from('payments').select('amount')
       .eq('appointment_id', raw.id).eq('status', 'success').maybeSingle()
-    const hoursUntil = (new Date(`${raw.appointment_date}T${raw.start_time}`).getTime() - Date.now()) / 3.6e6
-    const pct = hoursUntil > 24 ? 100 : 50
     const amount = Number((paid as any)?.amount ?? 0)
-    const message = amount > 0
-      ? `You paid ₦${amount.toLocaleString()}. Under the cancellation policy ₦${Math.round(amount * pct / 100).toLocaleString()} (${pct}%) is refundable` +
-        `${pct < 100 ? ' because the visit is less than 24 hours away' : ''}. Contact Queue Support from Profile to receive it.\n\nCancelling frees your slot for another patient.`
-      : 'Nothing has been charged for this booking, so there is nothing to refund.\n\nCancelling frees your slot for another patient.'
+    const quote = await previewCancellation(raw.id)
+    const pct = quote?.refundPct ?? 0
+    const message = amount <= 0
+      ? 'Nothing has been charged for this booking, so there is nothing to refund.\n\nCancelling frees your slot for another patient.'
+      : pct === 100
+        ? `You paid ₦${amount.toLocaleString()}, and you get all of it back`
+          + `${quote?.hoursNotice != null && quote.hoursNotice >= 0 ? ` — this visit is ${quote.hoursNotice} hours away` : ''}.`
+          + '\n\nIt goes back to whatever you paid with. Card and bank refunds take 5 to 10 working days;'
+          + ' a Queue wallet refund is instant.'
+        : `You paid ₦${amount.toLocaleString()}, and this is not refundable:`
+          + ` a booking cancelled less than ${quote?.windowHours ?? 24} hours before the appointment keeps the fee,`
+          + ' because the slot was held and the hospital can no longer give it to anyone else.'
+          + '\n\nIf you cannot make it, reschedule instead — that keeps what you paid.'
     Alert.alert(
       'Cancel appointment?',
       message,
       [
         { text: 'Keep appointment', style: 'cancel' },
         {
-          text: 'Yes, cancel',
+          text: pct === 100 ? 'Cancel and refund' : 'Cancel without refund',
           style: 'destructive',
           onPress: async () => {
             setCancelling(true)
-            const datetime = `${raw.appointment_date}T${raw.start_time}`
-            const result = await cancelAppointment(raw.id, 'Patient requested cancellation', datetime)
+            const result = await cancelAppointment(raw.id, 'Patient requested cancellation')
             setCancelling(false)
             if (result.success) {
               setRefundPct(result.refundPct)
               setCancelled(true)
               haptics.success()
+              // Said in the words that match what happened: a card reversal
+              // takes days, a wallet credit is instant, and a flat "refunded"
+              // for the first sends them to their banking app to find nothing.
+              if (result.message) Alert.alert('Appointment cancelled', result.message)
             } else {
               Alert.alert('Cancel failed', result.error ?? 'Could not cancel appointment. Please try again.')
             }
@@ -371,14 +427,19 @@ export function AppointmentDetailScreen({ navigation, route }: Props) {
   // Where this visit stands on the rail every screen shares. A rejected or
   // cancelled booking has no place on it -- those get their own treatment
   // below rather than a dot that pretends the journey continues.
+  //
+  // The second stop is the hospital's decision, not payment. Payment happens
+  // before a booking exists now -- an unpaid hold is released rather than kept
+  // -- so "Paid" was a step the patient had already passed before step one.
+  const awaitingDecision =
+    approvalStatus === 'pending_approval' || approvalStatus === 'expired'
   const journeyIndex =
     appt.status === 'completed' ? 5
     : appt.status === 'in_progress' ? 4
     : appt.status === 'checked_in' ? (queuePosition != null ? 3 : 2)
-    : isPaid === false ? 1
-    : isPaid === true ? 2
-    : 1
-  const journeyBlock = isPaid === false ? 1 : undefined
+    : awaitingDecision ? 1
+    : 2
+  const journeyBlock = awaitingDecision ? 1 : undefined
 
   return (
     <Screen>
@@ -387,7 +448,7 @@ export function AppointmentDetailScreen({ navigation, route }: Props) {
         sub={appt.id}
         onBack={() => navigation.goBack()}
         right={<View style={{ paddingRight: 10, justifyContent: 'center' }}>
-          <Pill label={displayStatus} tone={statusTone} />
+          <Pill label={displayStatus} tone={statusTone} solid={pill.solid} />
         </View>}
       />
 
@@ -464,11 +525,23 @@ export function AppointmentDetailScreen({ navigation, route }: Props) {
           </>
         ) : cancelled || appt.status === 'cancelled' ? (
           <Notice tone="neutral" icon="close-circle-outline">
-            This appointment was cancelled. Nothing was charged for it, so there is nothing to refund.
+            {/* Was: "Nothing was charged for it, so there is nothing to refund."
+                That was true when payment came after booking and was optional.
+                Now a cancelled booking was almost certainly paid for, and
+                whether the money comes back depends on when it was cancelled --
+                so this reads refund_pct rather than asserting. */}
+            {/* refundPct state only knows about a cancellation made in THIS
+                session; the row itself is what a booking cancelled last week
+                has. Prefer the row, fall back to the state. */}
+            {((raw as any).refund_pct ?? refundPct) === 100
+              ? 'This appointment was cancelled and refunded in full. A card or bank refund takes 5 to 10 working days; a Queue wallet refund is immediate.'
+              : ((raw as any).refund_pct ?? refundPct) === 0
+                ? 'This appointment was cancelled. It was inside the 24-hour window, so the fee was not refunded.'
+                : 'This appointment was cancelled.'}
           </Notice>
         ) : (
           <Journey
-            steps={['Booked', 'Paid', 'Checked in', 'In the queue', 'Called', 'Seen']}
+            steps={['Booked', 'Approved', 'Checked in', 'In the queue', 'Called', 'Seen']}
             activeIndex={journeyIndex}
             blockingIndex={journeyBlock}
           />
@@ -753,6 +826,86 @@ export function AppointmentDetailScreen({ navigation, route }: Props) {
             </View>
           )}
         </Card>
+
+        {/* ── Are you coming? ─────────────────────────────────────────────
+            Shown only for an upcoming, live booking. The reminder asks the
+            same question from the notification and the home screen's floating
+            card; this is the version for somebody who opened the booking
+            itself, and all three write the same row. */}
+        {isUpcoming && !cancelled && !isPendingReview && !isRejected && intentLoaded && (
+          <>
+            <SectionHead title="Are you coming?" />
+            <Card pad>
+              {intent ? (
+                <View style={{ gap: 10 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Ionicons
+                      name={intent === 'attending' ? 'checkmark-circle'
+                        : intent === 'reschedule' ? 'calendar' : 'close-circle'}
+                      size={20}
+                      color={intent === 'attending' ? t.q.green : intent === 'reschedule' ? t.q.amber : t.q.red}
+                    />
+                    <Text style={{ flex: 1, fontSize: 14.5, fontWeight: '700', color: t.q.ink }}>
+                      You said: {INTENT_COPY[intent].short}
+                    </Text>
+                  </View>
+                  <Text style={{ fontSize: 12.5, lineHeight: 18, color: t.q.ink60 }}>
+                    {INTENT_COPY[intent].detail}
+                  </Text>
+                  {/* Changing the answer stays available. Plans change, and an
+                      answer that cannot be changed is one people avoid giving. */}
+                  <Btn small variant="ghost" label="Change my answer"
+                    onPress={() => { setIntent(null); setAskingReason(null) }} />
+                </View>
+              ) : askingReason ? (
+                <View style={{ gap: 12 }}>
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: t.q.ink }}>
+                    {askingReason === 'reschedule' ? 'Why do you need to move it?' : 'Why can you not come?'}
+                  </Text>
+                  <TextInput
+                    value={intentReason}
+                    onChangeText={setIntentReason}
+                    placeholder="Optional — it helps the clinic"
+                    placeholderTextColor={t.q.ink60}
+                    multiline
+                    maxLength={500}
+                    style={{
+                      borderWidth: 1, borderColor: t.q.line, backgroundColor: t.q.field,
+                      borderRadius: 12, paddingHorizontal: 12, paddingVertical: 11,
+                      minHeight: 72, textAlignVertical: 'top',
+                      fontSize: 14, color: t.q.ink,
+                    }}
+                    accessibilityLabel="Reason, optional"
+                  />
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <Btn grow label="Send" icon="send-outline"
+                      loading={intentBusy === askingReason}
+                      onPress={() => answerIntent(askingReason, intentReason)} />
+                    <Btn variant="secondary" label="Back"
+                      onPress={() => { setAskingReason(null); setIntentReason('') }} />
+                  </View>
+                  <Text style={{ fontSize: 11.5, lineHeight: 17, color: t.q.ink60 }}>
+                    You can send this without a reason — the clinic mainly needs to know.
+                  </Text>
+                </View>
+              ) : (
+                <View style={{ gap: 12 }}>
+                  <Text style={{ fontSize: 13, lineHeight: 19, color: t.q.ink70 }}>
+                    Telling the clinic lets them plan the day, and frees your slot for someone else
+                    if you cannot make it.
+                  </Text>
+                  <Btn grow label={INTENT_COPY.attending.label} icon="checkmark"
+                    loading={intentBusy === 'attending'}
+                    onPress={() => answerIntent('attending')} />
+                  <Btn variant="secondary" label={INTENT_COPY.reschedule.label} icon="calendar-outline"
+                    onPress={() => setAskingReason('reschedule')} />
+                  <Btn variant="ghost" label={INTENT_COPY.not_attending.label}
+                    onPress={() => setAskingReason('not_attending')} />
+                </View>
+              )}
+            </Card>
+          </>
+        )}
 
         {isMissed && (
           <Notice tone="red">

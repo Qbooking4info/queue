@@ -6,6 +6,7 @@ import { useAuth } from '@queue/shared/contexts/AuthContext'
 import { getPatientAppointments } from '@queue/shared/lib/api'
 import { supabase } from '@queue/shared/lib/supabase'
 import { arrivalWindow, todayLocalDate } from '@queue/shared/lib/format'
+import { appointmentPill } from '@queue/shared/lib/appointmentPill'
 import { SkeletonCard } from '@queue/shared/components/ui/Skeleton'
 import { useIsOffline } from '@queue/shared/hooks/useIsOffline'
 import { readCache, writeCache } from '@queue/shared/lib/cache'
@@ -20,22 +21,25 @@ type Tab = 'upcoming' | 'past'
 const UPCOMING = ['pending', 'confirmed', 'checked_in', 'in_progress']
 
 /**
- * The handoff's pill vocabulary. `paid` is undefined until the payments query
- * returns; an unknown payment must never render as "Pay to hold", so the
- * unpaid branch tests for an explicit false.
+ * One word per row, from the shared vocabulary in lib/appointmentPill.ts.
+ *
+ * This used to be a local ladder of branches that tested `paid === false`
+ * ABOVE completed, cancelled and no_show -- so every closed booking with no
+ * payment row rendered "Pay to hold", which with payment not yet live was
+ * almost all of them. The Past tab was a wall of demands to pay for visits
+ * already attended or declined. The shared version puts outcomes first and
+ * says why.
  */
 function pillFor(a: AppointmentWithRelations, paid?: boolean): { label: string; tone: PillTone; solid?: boolean } {
-  const approval = (a as any).approval_status
-  if (approval === 'rejected') return { label: 'Rejected', tone: 'red' }
-  if (a.status === 'checked_in') return { label: 'Checked in', tone: 'teal' }
-  if (a.status === 'in_progress') return { label: 'With the doctor', tone: 'teal', solid: true }
-  if (a.status === 'pending' || approval === 'pending_approval') return { label: 'Awaiting approval', tone: 'amber', solid: true }
-  if (paid === false) return { label: 'Pay to hold', tone: 'amber', solid: true }
-  if (a.status === 'confirmed') return { label: 'Confirmed', tone: 'green' }
-  if (a.status === 'completed') return { label: 'Seen', tone: 'neutral' }
-  if (a.status === 'cancelled') return { label: 'Cancelled', tone: 'neutral' }
-  if (a.status === 'no_show') return { label: 'Missed', tone: 'neutral' }
-  return { label: a.status.replace(/_/g, ' '), tone: 'neutral' }
+  return appointmentPill(
+    {
+      status: a.status,
+      approval_status: (a as any).approval_status,
+      appointment_date: a.appointment_date,
+    },
+    paid,
+    todayLocalDate(),
+  )
 }
 
 function when(a: AppointmentWithRelations) {
@@ -100,16 +104,40 @@ export function AppointmentsScreen({ navigation }: { navigation?: any }) {
 
   const isPaid = (a: AppointmentWithRelations) => paidIds ? paidIds.has(a.id) : undefined
 
+  // Upcoming means still to come. The status alone does not say that: a
+  // booking left `pending` or `confirmed` on a date that has gone by keeps an
+  // "upcoming" status until process_missed_appointments() closes it out
+  // overnight, and it used to sit in the Today group of this tab reading
+  // "Missed". A patient who is in the building is the exception -- checked in
+  // or with the doctor is live whatever date the booking carries, which is how
+  // someone who arrived a day late appears.
+  const stillToCome = (a: AppointmentWithRelations) =>
+    a.status === 'checked_in'
+    || a.status === 'in_progress'
+    || a.appointment_date >= todayLocalDate()
+
   const upcoming = appts
-    .filter(a => UPCOMING.includes(a.status) && (a as any).approval_status !== 'rejected')
+    .filter(a => UPCOMING.includes(a.status)
+      && (a as any).approval_status !== 'rejected'
+      && stillToCome(a))
     .sort((a, b) => (a.appointment_date + (a.start_time ?? '')).localeCompare(b.appointment_date + (b.start_time ?? '')))
   const past = appts.filter(a => !upcoming.includes(a))
 
   // The handoff groups the upcoming list by how soon it is, and lifts anything
   // the patient must act on into its own group -- a visit that will be released
   // for non-payment is not just "this week".
-  const needsYou = upcoming.filter(a => isPaid(a) === false)
-  const rest = upcoming.filter(a => isPaid(a) !== false)
+  //
+  // Only bookings the patient can actually do something about. An unpaid
+  // booking still awaiting the hospital's decision -- every HMO booking, by
+  // design -- is not waiting on the patient, and putting it under "Needs you"
+  // asks them to act on something they cannot act on.
+  const actionable = (a: AppointmentWithRelations) =>
+    isPaid(a) === false
+    && a.status === 'pending'
+    && (a as any).approval_status !== 'pending_approval'
+    && (a as any).approval_status !== 'pending_review'
+  const needsYou = upcoming.filter(actionable)
+  const rest = upcoming.filter(a => !actionable(a))
   const groups: { title: string; items: AppointmentWithRelations[] }[] = tab === 'upcoming'
     ? [
         { title: 'Today', items: rest.filter(a => daysFromToday(a.appointment_date) <= 0) },

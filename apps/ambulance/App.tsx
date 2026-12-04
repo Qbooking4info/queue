@@ -11,7 +11,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { View, ActivityIndicator } from 'react-native'
 
 import { ThemeProvider, useTheme, V4_PALETTES } from '@queue/shared/contexts/ThemeContext'
+import { DutyBar } from './components/DutyBar'
 import { useQueueFonts } from '@queue/shared/hooks/useQueueFonts'
+import { AppLoading } from '@queue/shared/components/ui/AppLoading'
 import { AlertProvider }           from '@queue/shared/contexts/AlertContext'
 import { AuthProvider, useAuth }   from '@queue/shared/contexts/AuthContext'
 import { LocationProvider }        from '@queue/shared/contexts/LocationContext'
@@ -32,7 +34,7 @@ import '@queue/shared/lib/location-task'
 
 import { CrewHomeScreen }    from './screens/crew/CrewHomeScreen'
 import { CrewProfileScreen } from './screens/crew/CrewProfileScreen'
-import { setStatusBarStyle } from 'expo-status-bar'
+import { StatusBar } from 'expo-status-bar'
 import { NoAccessScreen } from '@queue/shared/components/NoAccessScreen'
 import { CrewMessagesScreen } from './screens/crew/CrewMessagesScreen'
 import { CrewTrackScreen } from './screens/crew/CrewTrackScreen'
@@ -78,7 +80,7 @@ function CrewAuthStack() {
   const { theme: t } = useTheme()
   return (
     <AuthStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
-      screenListeners={{ focus: () => setStatusBarStyle(t.isDark ? 'light' : 'dark', true) }}>
+      screenListeners={{ focus: () => StatusBar.setStyle(t.isDark ? 'light' : 'dark', true) }}>
       <AuthStack.Screen name="Login" component={LoginScreen} initialParams={LOGIN_PARAMS} />
       <AuthStack.Screen name="AmbulanceProviderRegister" component={AmbulanceProviderRegisterScreen} />
     </AuthStack.Navigator>
@@ -106,7 +108,7 @@ function CrewStack() {
   const { theme: t } = useTheme()
   return (
     <CrewStackN.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
-      screenListeners={{ focus: () => setStatusBarStyle(t.isDark ? 'light' : 'dark', true) }}>
+      screenListeners={{ focus: () => StatusBar.setStyle(t.isDark ? 'light' : 'dark', true) }}>
       <CrewStackN.Screen name="CrewTabs" component={CrewTabs} />
       <CrewStackN.Screen name="Chat"     component={ChatScreen as any} />
       <CrewStackN.Screen name="Track"    component={CrewTrackScreen as any} />
@@ -145,7 +147,7 @@ function AdminStack() {
   const { theme: t } = useTheme()
   return (
     <AdminStackN.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
-      screenListeners={{ focus: () => setStatusBarStyle(t.isDark ? 'light' : 'dark', true) }}>
+      screenListeners={{ focus: () => StatusBar.setStyle(t.isDark ? 'light' : 'dark', true) }}>
       <AdminStackN.Screen name="AdminTabs" component={AdminTabs} />
       <AdminStackN.Screen name="ProviderSettings" component={ProviderSettingsScreen as any} />
       <AdminStackN.Screen name="Chat" component={ChatScreen as any} />
@@ -197,7 +199,7 @@ function AppNavigator() {
           body="Queue Ambulance is for ambulance crews on duty and the operators who run them. Hospital staff should use Queue Hospital, doctors Queue Doctor, and patients the Queue app."
           onSignOut={() => { void signOut() }} />
       )
-    return <SafeAreaProvider>{content}<OfflineBanner /></SafeAreaProvider>
+    return <SafeAreaProvider><DutyBar />{content}<OfflineBanner /></SafeAreaProvider>
   }
 
   if (!splashDone) {
@@ -246,9 +248,12 @@ function ThemedNav({ children }: { children: React.ReactNode }) {
 
 function App() {
   const fontsReady = useQueueFonts()
-  if (!fontsReady) return null
+  // The brand ground plus a delayed spinner, never a blank page: this used to
+  // `return null`, which on web is a white screen until the font loader gives
+  // up and reads as a crash.
+  if (!fontsReady) return <AppLoading />
   return (
-    <ThemeProvider palettes={V4_PALETTES} defaultMode="dark">
+    <ThemeProvider palettes={V4_PALETTES} defaultMode="dark" dutyPalettes>
       <AlertProvider>
         <AuthProvider>
           <LocationProvider>

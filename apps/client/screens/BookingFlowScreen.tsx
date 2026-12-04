@@ -12,12 +12,12 @@ import {
   createAppointment, createHospitalAppointment, addNotification,
   getClinicsForHospital, rescheduleAppointment,
   getHospitalHours, getClinicHours, isOpenNow, findEmergencyClinic,
-  getAvailableSlots, getLinkedDependents,
+  getAvailableSlots, getLinkedDependents, cancelAppointment,
 } from '@queue/shared/lib/api'
 import { toDisplayHospital } from '@queue/shared/lib/adapters'
 import { supabase } from '@queue/shared/lib/supabase'
 import { fmt12 } from '@queue/shared/lib/format'
-import { payForAppointment } from '@queue/shared/lib/payments'
+import { payForAppointment, type PaymentOutcome } from '@queue/shared/lib/payments'
 import { getWallet, payWithWallet, naira } from '@queue/shared/lib/wallet'
 import { emergencyPremium, totalBookingFee, EMERGENCY_FEE_MULTIPLIER } from '@queue/shared/lib/fees'
 import {
@@ -501,11 +501,20 @@ export function BookingFlowScreen({ navigation, route }: Props) {
 
     // Specialist clinic forces manual approval regardless of hospital setting — except for
     // emergencies, which must never wait on review even if routed to a non-OPD clinic.
+    //
+    // HMO forces it too, and for a different reason: it is the one method that
+    // cannot be charged up front, because the money comes from an insurer and
+    // is settled at the desk. Every other booking is paid for before it
+    // becomes a booking, so an HMO booking is the only unpaid one in the
+    // system — which makes it the one the hospital must get to decide on
+    // before the patient travels. Verifying the card is their job, not ours.
     const clinicApprovalMode = isEmergency
       ? 'auto'
-      : (selectedClinic && !selectedClinic.is_opd)
+      : payMethod === 'hmo'
         ? 'manual'
-        : (hospital.approval_mode ?? 'auto')
+        : (selectedClinic && !selectedClinic.is_opd)
+          ? 'manual'
+          : (hospital.approval_mode ?? 'auto')
 
     const arrivalTime = opdSlot?.time ?? '09:00'
     // A linked dependent's booking uses THEIR OWN account as patientId (medically
@@ -569,36 +578,93 @@ export function BookingFlowScreen({ navigation, route }: Props) {
     setSubmitting(false)
 
     if (result?.ok) {
-      // Offer online payment if the platform and this hospital support it.
-      // Deliberately AFTER the booking exists: the appointment is the thing the
-      // patient came for, and a payment failure must never lose it. If payment
-      // is unavailable or abandoned, the booking simply stays payable at the
-      // hospital — which is what happens today for every booking.
-      if (result.id) {
-        let useCard = payMethod !== 'wallet'
-        if (!useCard) {
+      // Payment, and it is not optional any more.
+      //
+      // The booking row was created first and is a HOLD, not a booking: it is
+      // `pending`, it holds the arrival slot, and payment is what promotes it
+      // to `confirmed` (see initialStatusFor in shared/lib/api.ts). It has to
+      // exist before the money moves because Paystack checkout is an external
+      // page the patient can abandon, and the webhook, the verify call and the
+      // reconcile sweep all settle against `payments.appointment_id`.
+      //
+      // So if the money does not arrive, the hold is released here and the
+      // patient is told plainly that they have no booking. Nothing is left
+      // behind that a hospital would mistake for someone who is coming.
+      //
+      // Two exemptions, both deliberate:
+      //
+      //   · An emergency is never gated on payment. It is created `confirmed`
+      //     and the sweep skips it: nobody is turned away from an emergency
+      //     over money.
+      //   · HMO has no online rail -- it is settled against the patient's
+      //     insurer at the desk. Those bookings are forced into the hospital's
+      //     approval queue instead (see clinicApprovalMode above), so staff see
+      //     them and can decline before the patient travels.
+      //
+      // And one case that is not an exemption but behaves like one: if the
+      // platform or this hospital has no payment rail at all ('disabled' --
+      // no Paystack keys, or no payout account for this hospital), the booking
+      // stands and is payable at the desk. The alternative is that a hospital
+      // which has not finished payout onboarding cannot be booked at all,
+      // which is a worse failure than collecting at the counter.
+      const exemptFromPayment = isEmergency || payMethod === 'hmo'
+
+      if (result.id && !exemptFromPayment) {
+        let outcome: PaymentOutcome
+
+        if (payMethod === 'wallet') {
           const w = await payWithWallet(result.id)
-          if (w.status === 'success') haptics.success()
-          else {
-            useCard = await new Promise<boolean>(resolve => Alert.alert(
+          if (w.status === 'success') {
+            haptics.success()
+            outcome = { status: 'success' }
+          } else {
+            const payByCard = await new Promise<boolean>(resolve => Alert.alert(
               w.status === 'insufficient' ? 'Not enough in your wallet' : 'Wallet payment failed',
-              `${w.status === 'error' ? w.message + '\n\n' : ''}Pay by card instead? Your booking is held either way.`,
-              [{ text: 'Pay at hospital', style: 'cancel', onPress: () => resolve(false) }, { text: 'Pay by card', onPress: () => resolve(true) }],
+              `${w.status === 'error' ? w.message + '\n\n' : ''}`
+                + 'Pay another way instead? Your booking is not made until it is paid for.',
+              [
+                { text: 'Give up', style: 'cancel', onPress: () => resolve(false) },
+                { text: 'Pay another way', onPress: () => resolve(true) },
+              ],
             ))
+            outcome = payByCard
+              ? await payForAppointment(result.id)
+              : { status: 'cancelled' }
           }
+        } else {
+          outcome = await payForAppointment(result.id)
         }
-        const outcome = useCard ? await payForAppointment(result.id) : { status: 'cancelled' as const }
-        if (outcome.status === 'error') {
+
+        const settled = outcome.status === 'success'
+          || outcome.status === 'pending'      // money left the patient; the webhook confirms it
+          || outcome.status === 'disabled'     // no rail exists; payable at the desk
+
+        if (!settled) {
+          // Release the hold. Done through the server route rather than a
+          // direct write so the one place that decides refunds sees it -- here
+          // there is nothing to refund, and it says so rather than guessing.
           haptics.error()
-          Alert.alert(
-            'Payment could not be completed',
-            `${outcome.message}\n\nYour booking is confirmed — you can pay at the hospital.`,
+          await cancelAppointment(result.id, 'Payment not completed — booking released')
+          setSubmitError(
+            outcome.status === 'error'
+              ? `${outcome.message} Your booking was not made and you were not charged. Please try again.`
+              : 'Your booking was not made, because the payment was not completed. Nothing was charged — you can try again.',
           )
-        } else if (outcome.status === 'pending') {
-          Alert.alert('Payment received', 'We are confirming it with your bank. Your booking is held.')
+          return
         }
-        // 'disabled' and 'cancelled' are silent: pay-at-hospital is the norm,
-        // not an exception worth interrupting the patient about.
+
+        if (outcome.status === 'pending') {
+          Alert.alert(
+            'Payment received',
+            'We are confirming it with your bank. Your booking is held while that happens.',
+          )
+        } else if (outcome.status === 'disabled') {
+          Alert.alert(
+            'Pay at the hospital',
+            'This hospital is not set up to take payment in the app yet, so your booking is held '
+              + 'and you pay at the front desk when you arrive.',
+          )
+        }
       }
 
       // Notify doctor/staff about new booking (best-effort)
@@ -761,7 +827,7 @@ export function BookingFlowScreen({ navigation, route }: Props) {
 
               {linkedDependents.length > 0 && (
                 <>
-                  <SectionHead title="Who is this for?" />
+                  <SectionHead calm title="Who is this for?" />
                   <Card>
                     <Row
                       icon="person-outline"
@@ -796,11 +862,11 @@ export function BookingFlowScreen({ navigation, route }: Props) {
               {isManual && (
                 <Notice tone="amber" icon="clipboard-outline">
                   This hospital reviews each booking by hand. Describe your symptoms clearly so they can
-                  assess your case. Nothing is charged until they accept.
+                  assess your case. You pay when you book; if they decline, you are refunded in full.
                 </Notice>
               )}
 
-              <SectionHead title={bookingType === 'virtual' ? 'Reason for consultation' : 'Reason for visit'} />
+              <SectionHead calm title={bookingType === 'virtual' ? 'Reason for consultation' : 'Reason for visit'} />
               <View style={{ paddingHorizontal: 16 }}>
                 <Field
                   label="What brings you in?"
@@ -813,7 +879,7 @@ export function BookingFlowScreen({ navigation, route }: Props) {
                 />
               </View>
 
-              <SectionHead title="How urgent is this?" />
+              <SectionHead calm title="How urgent is this?" />
               <Card>
                 {([
                   ['routine', 'medical-outline', 'Routine', 'Regular check-up or follow-up'],
@@ -854,7 +920,7 @@ export function BookingFlowScreen({ navigation, route }: Props) {
               {/* ── Clinic selector (multi-clinic hospitals) ────────── */}
               {hospital?.clinic_model === 'multi' && (
                 <>
-                  <SectionHead title={isEmergency ? 'Emergency department' : 'Clinic'} />
+                  <SectionHead calm title={isEmergency ? 'Emergency department' : 'Clinic'} />
 
                   {!isEmergency && (
                     <Notice tone="teal" icon="information-circle-outline">
@@ -932,7 +998,7 @@ export function BookingFlowScreen({ navigation, route }: Props) {
               )}
 
               {/* ── When ───────────────────────────────────────────── */}
-              <SectionHead title={rescheduleCtx ? 'Pick a new time' : 'When would you like to come?'} />
+              <SectionHead calm title={rescheduleCtx ? 'Pick a new time' : 'When would you like to come?'} />
 
               {bookingType === 'virtual' && (
                 <Notice tone="teal" icon="videocam-outline">
@@ -1068,14 +1134,26 @@ export function BookingFlowScreen({ navigation, route }: Props) {
           {/* ══ STEP 3 — Review and pay ═════════════════════════════ */}
           {step === STEP_CONFIRM && (
             <>
-              {isManual && (
+              {/* Was: "Nothing is charged now — you pay at the hospital, and if
+                  the request is rejected there is nothing to pay." Payment now
+                  comes before the booking, so the first half is false; the
+                  second half is still true and is the more reassuring fact, so
+                  it stays and is now a promise about a refund rather than
+                  about a charge that never happened. */}
+              {isManual && payMethod !== 'hmo' && (
                 <Notice tone="amber" icon="time-outline">
-                  Pending hospital review. Nothing is charged now — you pay at the hospital, and if the
-                  request is rejected there is nothing to pay.
+                  You pay now and the hospital then reviews the request. If they decline it, or never
+                  decide, you are refunded in full — automatically.
+                </Notice>
+              )}
+              {payMethod === 'hmo' && (
+                <Notice tone="amber" icon="shield-checkmark-outline">
+                  HMO bookings are settled with your insurer at the front desk, so nothing is charged
+                  here. The hospital reviews every HMO request first — bring your card.
                 </Notice>
               )}
 
-              <SectionHead title="Booking summary" />
+              <SectionHead calm title="Booking summary" />
               <Card>
                 <DetailRow label="Patient" value={bookingForDependentId
                   ? (linkedDependents.find(d => d.dependent.id === bookingForDependentId)?.dependent.full_name ?? 'Dependent')
@@ -1093,7 +1171,7 @@ export function BookingFlowScreen({ navigation, route }: Props) {
                 <DetailRow label="Priority" value={urgency === 'emergency' ? 'Emergency' : 'Routine'} last />
               </Card>
 
-              <SectionHead title="Order summary" />
+              <SectionHead calm title="Order summary" />
               <Card>
                 <DetailRow
                   label={bookingType === 'virtual' ? 'Consultation' : 'OPD fee'}
@@ -1108,7 +1186,7 @@ export function BookingFlowScreen({ navigation, route }: Props) {
                 </View>
               </Card>
 
-              <SectionHead title="Payment method" />
+              <SectionHead calm title="Payment method" />
               <Card>
                 {PAYMENT_OPTIONS.map((pm, i) => {
                   const on = payMethod === pm.id
@@ -1129,13 +1207,21 @@ export function BookingFlowScreen({ navigation, route }: Props) {
                 })}
               </Card>
 
-              <SectionHead title="If you cannot come" />
+              <SectionHead calm title="If you cannot come" />
               <Card pad>
+                {/* The real policy, in the order a patient needs it. The list
+                    used to open with "Cancel any time before your appointment
+                    — no charge", which was true when nothing was charged until
+                    you arrived. It is the opposite of the rule now, and leaving
+                    it here would be the single most expensive sentence in the
+                    app. */}
                 {[
-                  'Cancel any time before your appointment — no charge.',
-                  'No-show: you have 48 hours to reschedule free.',
-                  'Rejected by the hospital: nothing is charged.',
-                  'Repeated late cancellations may affect future bookings.',
+                  'Cancel 24 hours or more before your appointment: refunded in full.',
+                  'Cancel inside 24 hours: not refunded — the slot was held for you.',
+                  'Not approved by the hospital: refunded in full, automatically.',
+                  'No-show: not refunded, but you have 48 hours to rebook at no extra cost.',
+                  'Rescheduling keeps what you paid. If you are unsure, reschedule rather than cancel.',
+                  'Card and bank refunds take 5 to 10 working days; Queue wallet refunds are instant.',
                 ].map(line => (
                   <View key={line} style={{ flexDirection: 'row', gap: 8, paddingVertical: 4 }}>
                     <Text style={{ color: t.q.ink60 }}>·</Text>
@@ -1179,7 +1265,15 @@ export function BookingFlowScreen({ navigation, route }: Props) {
           ) : (
             <Btn
               grow
-              label={isManual ? 'Submit for review' : `Pay ₦${totalFee.toLocaleString('en-NG')}`}
+              // The button has to name the charge even when the booking still
+              // needs reviewing, because it now takes the money either way.
+              // "Submit for review" on a button that charges ₦20,500 is the
+              // kind of surprise that ends in a chargeback.
+              label={
+                payMethod === 'hmo' ? 'Submit for review'
+                : isManual ? `Pay ₦${totalFee.toLocaleString('en-NG')} & submit`
+                : `Pay ₦${totalFee.toLocaleString('en-NG')}`
+              }
               loading={submitting}
               onPress={() => { haptics.success(); handleConfirm() }}
             />

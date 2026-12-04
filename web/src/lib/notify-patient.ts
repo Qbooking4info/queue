@@ -103,10 +103,10 @@ export async function notifyPatient(
    * the messages whose whole value is that they arrive within minutes.
    */
   opts?: { channelId?: string; critical?: boolean },
-) {
+): Promise<string | null> {
   try {
     const { data: appt } = await db.from('appointments').select('patient_id, booking_ref').eq('id', appointmentId).single()
-    if (!appt?.patient_id) return
+    if (!appt?.patient_id) return null
 
     const { data: row } = await db.from('users').select('full_name, push_token, phone').eq('id', appt.patient_id).single()
     const patient = row as Contactable | null
@@ -123,6 +123,18 @@ export async function notifyPatient(
       pushToken: patient?.push_token ?? null,
       phone: patient?.phone ?? null,
     }]
+    // And to an active caregiver, for exactly the reason the caretaker fan-out
+    // above exists: the person who will act on "your appointment is tomorrow"
+    // for a bedbound or elderly client is the caregiver, and a notification
+    // that only reaches the client's own handset is one nobody reads. Watch-only
+    // caregivers are included -- knowing about an appointment is monitoring,
+    // not recording -- and this grants no access to the client's account, only
+    // a labelled row addressed to the caregiver's own user id.
+    const { data: carers } = await db.from('caregiver_assignments')
+      .select('caregiver:caregivers!caregiver_assignments_caregiver_id_fkey(user_id, user:users!caregivers_user_id_fkey(push_token, phone))')
+      .eq('client_id', appt.patient_id)
+      .eq('status', 'active')
+
     if (link?.caretaker_id) {
       // Labelled with the dependent's name so it reads correctly for the
       // caretaker -- the original title/body are written in second person
@@ -134,6 +146,22 @@ export async function notifyPatient(
         title: `${firstName}: ${title}`,
         pushToken: caretaker?.push_token ?? null,
         phone: caretaker?.phone ?? null,
+      })
+    }
+
+    for (const row of (carers ?? []) as {
+      caregiver: { user_id: string; user: Contactable | null } | null
+    }[]) {
+      const uid = row.caregiver?.user_id
+      // A caregiver who is also this client's caretaker would otherwise be sent
+      // the same message twice.
+      if (!uid || recipients.some(r => r.userId === uid)) continue
+      const firstName = patient?.full_name?.split(' ')[0] || 'Your client'
+      recipients.push({
+        userId: uid,
+        title: `${firstName}: ${title}`,
+        pushToken: row.caregiver?.user?.push_token ?? null,
+        phone: row.caregiver?.user?.phone ?? null,
       })
     }
 
@@ -158,7 +186,15 @@ export async function notifyPatient(
       const via = await deliver(db, r, body, { appointment_id: appointmentId }, opts ?? {})
       if (r.notificationId) await recordDelivery(db, r.notificationId, via)
     }))
-  } catch { /* best-effort — never block the approval/rejection action */ }
+
+    // The patient's own notification id, for a caller that has to record which
+    // row it sent -- the reminder sweep writes it into its ledger so a reminder
+    // can be traced from the appointment to the message the patient received.
+    return recipients[0]?.notificationId ?? null
+  } catch {
+    /* best-effort — never block the approval/rejection action */
+    return null
+  }
 }
 
 /**

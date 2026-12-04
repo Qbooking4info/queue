@@ -16,7 +16,10 @@ const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '')
  */
 
 export type PaymentOutcome =
-  | { status: 'success' }
+  /** `simulated` means test mode settled it with no processor — see
+   *  web/src/lib/payments-test-mode.ts. Callers may surface it; none must
+   *  require it, since a real payment omits it. */
+  | { status: 'success'; simulated?: boolean }
   | { status: 'pending' }                       // paid, webhook not settled yet
   | { status: 'cancelled' }                     // user dismissed the sheet
   | { status: 'disabled'; reason: string }      // payments off, or hospital not onboarded
@@ -42,7 +45,14 @@ export async function payForAppointment(appointmentId: string): Promise<PaymentO
     const res = await fetch(`${API_URL}/api/payments/initialize`, {
       method: 'POST',
       headers: await authHeaders(),
-      body: JSON.stringify({ appointmentId }),
+      // Says this build knows how to handle a settled-without-a-processor
+      // reply. Without it the server keeps to the old behaviour and returns
+      // 503 (pay at the hospital), which is what an APK built before test
+      // mode existed expects: it would otherwise take the success reply and
+      // then try to open a checkout page that is not there, reporting a
+      // failure for a payment that had in fact gone through. This makes the
+      // order of an app release and an API deploy stop mattering.
+      body: JSON.stringify({ appointmentId, acceptsSettledWithoutProcessor: true }),
     })
     const body = await res.json().catch(() => null)
 
@@ -53,6 +63,13 @@ export async function payForAppointment(appointmentId: string): Promise<PaymentO
       return { status: 'disabled', reason: body?.error ?? 'Online payment is not available' }
     }
     if (body?.alreadyPaid) return { status: 'success' }
+
+    // Test mode: the server settled the payment itself because no processor is
+    // configured, so there is no checkout page to open and nothing to verify.
+    // Note which side decided -- the app still does not get to call a payment
+    // successful on its own; it is reporting what the server already recorded.
+    if (body?.simulated) return { status: 'success', simulated: true }
+
     if (!res.ok) return { status: 'error', message: body?.error ?? 'Could not start the payment' }
 
     reference = body.reference

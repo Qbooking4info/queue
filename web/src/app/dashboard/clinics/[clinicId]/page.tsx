@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { DateFilter, getDateBounds } from '@/components/dashboard/DateFilter'
 import type { DateRangeKey, DateBounds } from '@/components/dashboard/DateFilter'
 import { fmtLocalDate } from '@/lib/dashboard-utils'
+import { isAwaitingDecision } from '@/lib/approval'
 import type {
   ClinicDetail, ClinicStaffMember, AdminDoctor, AdminAppointment, DayHours,
 } from '@/lib/admin-api'
@@ -43,7 +44,7 @@ function fmtEligibility(clinic: Pick<ClinicDetail, 'min_age' | 'max_age' | 'gend
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const CLINIC_PALETTE = [
-  { bg: 'rgba(15,118,110,0.14)',   text: '#0F766E' },
+  { bg: 'var(--accent-muted)',   text: 'var(--accent)' },
   { bg: 'rgba(85,167,235,0.14)',  text: '#55A7EB' },
   { bg: 'rgba(180,156,240,0.14)', text: '#B49CF0' },
   { bg: 'rgba(239,159,39,0.14)',  text: '#EF9F27' },
@@ -224,8 +225,8 @@ function EditClinicModal({
           </div>
 
           {error && (
-            <div style={{ background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-              borderRadius: 10, padding: '10px 14px', fontSize: 12, color: '#f07070',
+            <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+              borderRadius: 10, padding: '10px 14px', fontSize: 12, color: 'var(--danger)',
               display: 'flex', alignItems: 'center', gap: 6 }}>
               <AlertTriangle size={13} /> {error}
             </div>
@@ -238,7 +239,7 @@ function EditClinicModal({
           <button onClick={handleSave} disabled={saving || !name.trim()}
             style={{ flex: 2, padding: '11px', borderRadius: 10, fontFamily: 'inherit',
               background: name.trim() ? col.text : C.bgAlt,
-              color: name.trim() ? '#061208' : C.textMuted,
+              color: name.trim() ? 'var(--on-accent)' : C.textMuted,
               border: 'none', fontSize: 13, fontWeight: 700,
               cursor: saving || !name.trim() ? 'not-allowed' : 'pointer',
               opacity: saving ? 0.7 : 1 }}>
@@ -332,8 +333,8 @@ function EditClinicHoursModal({
           )}
 
           {error && (
-            <div style={{ background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-              borderRadius: 10, padding: '10px 14px', fontSize: 12, color: '#f07070',
+            <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+              borderRadius: 10, padding: '10px 14px', fontSize: 12, color: 'var(--danger)',
               display: 'flex', alignItems: 'center', gap: 6 }}>
               <AlertTriangle size={13} /> {error}
             </div>
@@ -343,7 +344,7 @@ function EditClinicHoursModal({
             <Button onClick={onClose} variant="outline" style={{ flex: 1 }}>Cancel</Button>
             <button onClick={handleSave} disabled={saving}
               style={{ flex: 2, padding: '11px', borderRadius: 10, fontFamily: 'inherit',
-                background: col.text, color: '#061208',
+                background: col.text, color: 'var(--on-accent)',
                 border: 'none', fontSize: 13, fontWeight: 700,
                 cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.7 : 1 }}>
               {saving ? 'Saving…' : 'Save Hours'}
@@ -450,7 +451,7 @@ function AssignDoctorModal({
                     borderRadius: 12, padding: '12px 14px' }}>
                     <div style={{ width: 36, height: 36, borderRadius: 9, background: doc.color,
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      fontSize: 11, fontWeight: 700, color: '#a0e8c0', flexShrink: 0 }}>
+                      fontSize: 11, fontWeight: 700, color: 'var(--success)', flexShrink: 0 }}>
                       {doc.avatar}
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -615,8 +616,8 @@ function AddStaffModal({
               </div>
 
               {error && (
-                <div style={{ background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-                  borderRadius: 10, padding: '10px 14px', fontSize: 12, color: '#f07070',
+                <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+                  borderRadius: 10, padding: '10px 14px', fontSize: 12, color: 'var(--danger)',
                   display: 'flex', alignItems: 'center', gap: 6 }}>
                   <AlertTriangle size={13} /> {error}
                 </div>
@@ -628,7 +629,7 @@ function AddStaffModal({
                   disabled={loading || !staffName.trim() || !email.trim()}
                   style={{ flex: 2, padding: '11px', borderRadius: 10, fontFamily: 'inherit',
                     background: staffName.trim() && email.trim() ? col.text : C.bgAlt,
-                    color: staffName.trim() && email.trim() ? '#061208' : C.textMuted,
+                    color: staffName.trim() && email.trim() ? 'var(--on-accent)' : C.textMuted,
                     border: 'none', fontSize: 13, fontWeight: 700,
                     cursor: loading || !staffName.trim() || !email.trim() ? 'not-allowed' : 'pointer',
                     opacity: loading ? 0.7 : 1 }}>
@@ -672,7 +673,7 @@ function AddStaffModal({
                 <button onClick={onClose}
                   style={{ flex: 1, padding: '11px', borderRadius: 10, cursor: 'pointer',
                     background: col.text, border: 'none',
-                    color: '#061208', fontSize: 13, fontWeight: 700, fontFamily: 'inherit' }}>
+                    color: 'var(--on-accent)', fontSize: 13, fontWeight: 700, fontFamily: 'inherit' }}>
                   Done
                 </button>
               </div>
@@ -820,13 +821,13 @@ function ManageStaffModal({ staff, col, C, onClose, onRemoved, onUpdated }: {
 
         {error && (
           <div style={{ marginTop: 12, padding: '8px 12px', borderRadius: 8,
-            background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-            color: '#f07070', fontSize: 12 }}>{error}</div>
+            background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+            color: 'var(--danger)', fontSize: 12 }}>{error}</div>
         )}
         {success && (
           <div style={{ marginTop: 12, padding: '8px 12px', borderRadius: 8,
             background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)',
-            color: '#4ade80', fontSize: 12 }}>{success}</div>
+            color: 'var(--success)', fontSize: 12 }}>{success}</div>
         )}
 
         <div style={{ display: 'flex', gap: 8, marginTop: 20 }}>
@@ -836,7 +837,7 @@ function ManageStaffModal({ staff, col, C, onClose, onRemoved, onUpdated }: {
           <button onClick={tab === 'edit' ? saveProfile : savePassword} disabled={saving}
             style={{ padding: '10px 20px', borderRadius: 10, border: 'none', cursor: 'pointer',
               background: saving ? C.border : col.text,
-              color: '#061208', fontSize: 13, fontWeight: 700, fontFamily: 'inherit',
+              color: 'var(--on-accent)', fontSize: 13, fontWeight: 700, fontFamily: 'inherit',
               opacity: saving ? 0.7 : 1 }}>
             {saving ? 'Saving…' : 'Save'}
           </button>
@@ -1021,16 +1022,16 @@ export default function ClinicDetailPage() {
             </div>
             {clinic && (
               <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 10px', borderRadius: 99,
-                background: clinic.is_active ? 'rgba(15,118,110,0.12)' : 'rgba(220,60,60,0.1)',
-                color: clinic.is_active ? '#0F766E' : '#f07070',
-                border: `1px solid ${clinic.is_active ? 'rgba(15,118,110,0.25)' : 'rgba(220,60,60,0.3)'}` }}>
+                background: clinic.is_active ? 'rgba(15,118,110,0.12)' : 'var(--danger-bg)',
+                color: clinic.is_active ? 'var(--accent)' : 'var(--danger)',
+                border: `1px solid ${clinic.is_active ? 'rgba(15,118,110,0.25)' : 'var(--danger-border)'}` }}>
                 {clinic.is_active ? 'Active' : 'Inactive'}
               </span>
             )}
             {clinic?.is_emergency && (
               <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 10px', borderRadius: 99,
-                background: 'rgba(220,60,60,0.12)', color: '#f07070',
-                border: '1px solid rgba(220,60,60,0.3)',
+                background: 'var(--danger-bg)', color: 'var(--danger)',
+                border: '1px solid var(--danger-border)',
                 display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <AlertTriangle size={10} /> Emergency Dept
               </span>
@@ -1083,24 +1084,24 @@ export default function ClinicDetailPage() {
                 style={{ padding: '6px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700,
                   cursor: 'pointer', fontFamily: 'inherit',
                   background: clinic.is_active ? 'rgba(239,159,39,0.12)' : 'rgba(15,118,110,0.12)',
-                  border: `1px solid ${clinic.is_active ? 'rgba(239,159,39,0.3)' : 'rgba(15,118,110,0.3)'}`,
-                  color: clinic.is_active ? C.amber : '#0F766E' }}>
+                  border: `1px solid ${clinic.is_active ? 'rgba(239,159,39,0.3)' : 'var(--accent-border)'}`,
+                  color: clinic.is_active ? C.amber : 'var(--accent)' }}>
                 {clinic.is_active ? 'Deactivate' : 'Reactivate'}
               </button>
               <button onClick={handleToggleEmergency}
                 title={clinic.is_emergency ? 'Unset this as the Emergency Department' : 'Mark this clinic as the hospital\'s Emergency Department — it becomes the only clinic patients can pick when booking an emergency'}
                 style={{ padding: '6px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700,
                   cursor: 'pointer', fontFamily: 'inherit',
-                  background: clinic.is_emergency ? 'rgba(220,60,60,0.1)' : C.bgAlt,
-                  border: `1px solid ${clinic.is_emergency ? 'rgba(220,60,60,0.3)' : C.border}`,
-                  color: clinic.is_emergency ? '#f07070' : C.textMuted }}>
+                  background: clinic.is_emergency ? 'var(--danger-bg)' : C.bgAlt,
+                  border: `1px solid ${clinic.is_emergency ? 'var(--danger-border)' : C.border}`,
+                  color: clinic.is_emergency ? 'var(--danger)' : C.textMuted }}>
                 {clinic.is_emergency ? 'Unset Emergency Dept' : 'Set as Emergency Dept'}
               </button>
               <button onClick={() => setConfirmDelete(true)}
                 style={{ padding: '6px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700,
                   cursor: 'pointer', fontFamily: 'inherit',
-                  background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.25)',
-                  color: '#f07070' }}>
+                  background: 'var(--danger-bg)', border: '1px solid rgba(220,60,60,0.25)',
+                  color: 'var(--danger)' }}>
                 Delete Clinic
               </button>
             </div>
@@ -1375,7 +1376,7 @@ export default function ClinicDetailPage() {
             </div>
             {canAddDoctor && (
               <button onClick={() => setShowAssign(true)}
-                style={{ background: col.text, color: '#061208', border: 'none',
+                style={{ background: col.text, color: 'var(--on-accent)', border: 'none',
                   borderRadius: 10, padding: '9px 18px', fontSize: 13, fontWeight: 700,
                   cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 6 }}>
                 + Add Doctor
@@ -1397,7 +1398,7 @@ export default function ClinicDetailPage() {
               </div>
               {canAddDoctor && (
                 <button onClick={() => setShowAssign(true)}
-                  style={{ background: col.text, color: '#061208', border: 'none',
+                  style={{ background: col.text, color: 'var(--on-accent)', border: 'none',
                     borderRadius: 10, padding: '10px 24px', fontSize: 13, fontWeight: 700,
                     cursor: 'pointer', fontFamily: 'inherit' }}>
                   + Add Doctor
@@ -1412,7 +1413,7 @@ export default function ClinicDetailPage() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
                     <div style={{ width: 44, height: 44, borderRadius: 12, background: doc.color,
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      fontSize: 13, fontWeight: 700, color: '#a0e8c0', flexShrink: 0 }}>
+                      fontSize: 13, fontWeight: 700, color: 'var(--success)', flexShrink: 0 }}>
                       {doc.avatar}
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -1488,8 +1489,8 @@ export default function ClinicDetailPage() {
                         color: C.textMuted, fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
                         transition: 'all .15s' }}
                       onMouseEnter={e => {
-                        (e.currentTarget as HTMLButtonElement).style.borderColor = 'rgba(220,60,60,0.3)'
-                        ;(e.currentTarget as HTMLButtonElement).style.color = '#f07070'
+                        (e.currentTarget as HTMLButtonElement).style.borderColor = 'var(--danger-border)'
+                        ;(e.currentTarget as HTMLButtonElement).style.color = 'var(--danger)'
                       }}
                       onMouseLeave={e => {
                         (e.currentTarget as HTMLButtonElement).style.borderColor = C.border
@@ -1514,7 +1515,7 @@ export default function ClinicDetailPage() {
             </div>
             {canAddStaffOrDoctor && (
               <button onClick={() => setShowAddStaff(true)}
-                style={{ background: col.text, color: '#061208', border: 'none',
+                style={{ background: col.text, color: 'var(--on-accent)', border: 'none',
                   borderRadius: 10, padding: '9px 18px', fontSize: 13, fontWeight: 700,
                   cursor: 'pointer', fontFamily: 'inherit' }}>
                 + Add Staff Member
@@ -1662,7 +1663,10 @@ export default function ClinicDetailPage() {
 
           {/* Pending approvals banner */}
           {(() => {
-            const pending = appts.filter(a => a.approval_status === 'pending_approval')
+            // Both columns, not approval_status alone: a booking that was
+            // cancelled or missed keeps its undecided approval_status, and this
+            // banner used to go on announcing bookings nobody could act on.
+            const pending = appts.filter(isAwaitingDecision)
             return pending.length > 0 ? (
               <div style={{ background: 'rgba(239,159,39,0.08)', border: '1px solid rgba(239,159,39,0.25)',
                 borderRadius: 12, padding: '10px 16px', marginBottom: 14,
@@ -1698,7 +1702,7 @@ export default function ClinicDetailPage() {
                     No appointments for this period.
                   </td></tr>
                 ) : appts.map((a, i) => {
-                  const needsApproval = a.approval_status === 'pending_approval'
+                  const needsApproval = isAwaitingDecision(a)
                   const isEmergency = a.urgency === 'emergency'
                   return (
                     <tr key={a.id} style={{ borderBottom: `1px solid ${C.border}`,
@@ -1772,8 +1776,8 @@ export default function ClinicDetailPage() {
                                 ? { ...x, approval_status: 'auto_approved', status: 'confirmed' } : x))
                             }}
                               style={{ fontSize: 11, padding: '4px 10px', borderRadius: 7, cursor: 'pointer',
-                                border: '1px solid rgba(15,118,110,0.3)', background: 'rgba(15,118,110,0.1)',
-                                color: '#0F766E', fontWeight: 700 }}>
+                                border: '1px solid var(--accent-border)', background: 'var(--accent-muted)',
+                                color: 'var(--accent)', fontWeight: 700 }}>
                               Approve
                             </button>
                           )}
@@ -1781,8 +1785,8 @@ export default function ClinicDetailPage() {
                           {needsApproval && (
                             <button onClick={() => { setRejectClinicAppt(a); setRejectNote('') }}
                               style={{ fontSize: 11, padding: '4px 10px', borderRadius: 7, cursor: 'pointer',
-                                border: '1px solid rgba(220,60,60,0.3)', background: 'rgba(220,60,60,0.08)',
-                                color: '#f07070', fontWeight: 700 }}>
+                                border: '1px solid var(--danger-border)', background: 'var(--danger-bg)',
+                                color: 'var(--danger)', fontWeight: 700 }}>
                               Reject
                             </button>
                           )}
@@ -1872,8 +1876,8 @@ export default function ClinicDetailPage() {
                     disabled={rejectSaving || !rejectNote.trim()}
                     style={{ flex: 1, padding: '10px', borderRadius: 10, fontFamily: 'inherit',
                       background: rejectNote.trim() ? 'rgba(220,60,60,0.15)' : C.bgAlt,
-                      border: rejectNote.trim() ? '1px solid rgba(220,60,60,0.3)' : `1px solid ${C.border}`,
-                      color: rejectNote.trim() ? '#f07070' : C.textMuted,
+                      border: rejectNote.trim() ? '1px solid var(--danger-border)' : `1px solid ${C.border}`,
+                      color: rejectNote.trim() ? 'var(--danger)' : C.textMuted,
                       fontSize: 13, fontWeight: 700,
                       cursor: !rejectNote.trim() || rejectSaving ? 'not-allowed' : 'pointer',
                       opacity: rejectSaving ? 0.7 : 1 }}>
@@ -1961,7 +1965,7 @@ export default function ClinicDetailPage() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                       {[
                         { label: 'In-person', icon: <Building2 size={13} />, count: inPerson,  pct: inPct,  color: col.text,  bg: col.bg },
-                        { label: 'Virtual',   icon: <Monitor size={13} />, count: virtual,   pct: virtPct, color: '#55A7EB', bg: 'rgba(85,167,235,0.12)' },
+                        { label: 'Virtual',   icon: <Monitor size={13} />, count: virtual,   pct: virtPct, color: 'var(--info)', bg: 'rgba(85,167,235,0.12)' },
                       ].map(t => (
                         <div key={t.label}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
@@ -2062,7 +2066,7 @@ export default function ClinicDetailPage() {
           background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
           <div style={{ width: '100%', maxWidth: 420, background: C.card,
-            border: '1px solid rgba(220,60,60,0.3)', borderRadius: 20,
+            border: '1px solid var(--danger-border)', borderRadius: 20,
             boxShadow: '0 24px 64px rgba(0,0,0,0.5)', padding: '28px 28px 24px' }}>
             <svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke={C.amber} strokeWidth="1.5" style={{display:"block",margin:"0 auto 16px"}}><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             <div style={{ fontSize: 17, fontWeight: 800, color: C.text, textAlign: 'center', marginBottom: 10 }}>
@@ -2072,8 +2076,8 @@ export default function ClinicDetailPage() {
               This will permanently delete this clinic and remove all associated staff assignments.
               Doctors will be unlinked but their records will remain.
             </div>
-            <div style={{ fontSize: 12, color: '#f07070', textAlign: 'center',
-              background: 'rgba(220,60,60,0.08)', borderRadius: 10, padding: '10px 14px',
+            <div style={{ fontSize: 12, color: 'var(--danger)', textAlign: 'center',
+              background: 'var(--danger-bg)', borderRadius: 10, padding: '10px 14px',
               marginBottom: 22, border: '1px solid rgba(220,60,60,0.2)' }}>
               This action cannot be undone. Only hospital super admins can perform this action.
             </div>

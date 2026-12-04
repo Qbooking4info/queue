@@ -97,7 +97,7 @@ export function DoctorHospitalsScreen({ navigation }: Props) {
           </View>
         </Card>
 
-        <SectionHead title={`Linked hospitals · ${linked.length}`} />
+        <SectionHead title="Linked hospitals" meta={String(linked.length)} />
         {linked.length === 0 ? (
           <Card>
             <Empty

@@ -10,7 +10,7 @@
  * rather than implying a complete record.
  */
 import { useCallback, useState } from 'react'
-import { View, ActivityIndicator, RefreshControl } from 'react-native'
+import { View, ActivityIndicator, RefreshControl, useWindowDimensions } from 'react-native'
 import { Text } from '@queue/shared/components/ui/Typography'
 import { useFocusEffect } from '@react-navigation/native'
 import { useTheme } from '@queue/shared/contexts/ThemeContext'
@@ -22,8 +22,15 @@ import { startConversation } from '@queue/shared/lib/chat'
 import { getMedicalHistory, type MedicalHistory } from '@queue/shared/lib/api'
 import {
   Screen, AppBar, Body, Card, CardLabel, Row, Hair, SectionHead, Stat, StatStrip,
-  Btn, BottomBar, IconBtn, Empty, Initials, Mono, Pill, Notice, Chip,
+  Btn, BottomBar, IconBtn, Empty, Initials, Mono, Pill, Notice, Chip, NUMS,
 } from '@queue/shared/components/q'
+import { AdherenceChart, AdherenceLegend, ReadingTrend } from '@queue/shared/components/care'
+import { sharedAdherence } from '@queue/shared/lib/careSharing'
+import { type AdherenceSeries } from '@queue/shared/lib/carePlanAdherence'
+import {
+  MEASURES, MEASURE_KINDS, getReadingSeries, getLatestReadings,
+  formatReading, bandOf, type MeasureKind, type Reading,
+} from '@queue/shared/lib/readings'
 
 interface Props { navigation: any; route: { params: { appointmentId: string } } }
 
@@ -71,11 +78,25 @@ const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 export function PatientDetailsScreen({ navigation, route }: Props) {
   const { theme: t } = useTheme()
+  const { width: winWidth } = useWindowDimensions()
   const { doctorProfile } = useAuth()
   const { appointmentId } = route.params
   const [appt, setAppt] = useState<Appt | null>(null)
   const [vitals, setVitals] = useState<VitalPoint[]>([])
   const [history, setHistory] = useState<MedicalHistory | null>(null)
+  /**
+   * What the patient has actually been doing between visits: how consistently
+   * they have kept their care plan, and the readings they have taken at home.
+   *
+   * Distinct from the vitals above, which are what was measured in this
+   * clinic. The two answer different questions -- "what was their BP when they
+   * sat down here" versus "what has it been every morning for a month" -- and
+   * the second is the one that says whether the plan is working.
+   */
+  const [adherence, setAdherence] = useState<AdherenceSeries | null>(null)
+  const [homeLatest, setHomeLatest] = useState<Partial<Record<MeasureKind, Reading>>>({})
+  const [homeMeasure, setHomeMeasure] = useState<MeasureKind | null>(null)
+  const [homeSeries, setHomeSeries] = useState<Reading[]>([])
   const [historyFailed, setHistoryFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -125,6 +146,23 @@ export function PatientDetailsScreen({ navigation, route }: Props) {
       const h = await getMedicalHistory(a.patient_id)
       if (h.ok) { setHistory(h.data); setHistoryFailed(false) }
       else { setHistory(null); setHistoryFailed(true) }
+
+      // Home adherence and readings. Both come back empty rather than throwing
+      // where this doctor has no standing to see them, so a patient with no
+      // plan looks like a patient with no plan and not like a broken screen.
+      try {
+        setAdherence(await sharedAdherence(a.patient_id, 30))
+        const lat = await getLatestReadings(a.patient_id)
+        setHomeLatest(lat)
+        const pick = MEASURE_KINDS.find(k => lat[k]) ?? null
+        setHomeMeasure(pick)
+        setHomeSeries(pick ? await getReadingSeries(a.patient_id, pick, 30) : [])
+      } catch {
+        setAdherence(null)
+        setHomeLatest({})
+        setHomeMeasure(null)
+        setHomeSeries([])
+      }
     }
     setLoading(false)
   }, [appointmentId, doctorProfile])
@@ -261,6 +299,63 @@ export function PatientDetailsScreen({ navigation, route }: Props) {
           </Notice>
         )}
 
+        {/* ── Between visits ───────────────────────────────────────────────
+            Placed immediately after the clinic's own vitals, because the
+            question a doctor asks next -- "and what has it been doing since?"
+            -- is the one this answers. */}
+        <SectionHead title="Between visits" />
+        {adherence ? (
+          <Card pad>
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginBottom: 10 }}>
+              <Text style={[{ fontSize: 26, fontWeight: '800', letterSpacing: -0.8, color: t.q.ink }, NUMS]}>
+                {adherence.pct == null ? '—' : `${adherence.pct}%`}
+              </Text>
+              <Text style={{ flex: 1, fontSize: 12, color: t.q.ink60, lineHeight: 17 }}>
+                care-plan adherence over 30 days · {adherence.perfectDays} of {adherence.activeDays} days
+                complete{adherence.streak >= 3 ? ` · ${adherence.streak} running` : ''}
+              </Text>
+            </View>
+            <AdherenceChart series={adherence} height={64} maxBars={30} hideFooter />
+            <AdherenceLegend />
+          </Card>
+        ) : (
+          <Notice tone="neutral" icon="checkbox-outline">
+            No active care plan for this patient, so there is no adherence to show. A plan set from
+            the hospital&apos;s Care Plans module starts the record.
+          </Notice>
+        )}
+
+        {/* Home readings. Separate card from adherence: one is whether they did
+            it, the other is what it showed, and a doctor reads them in that
+            order. */}
+        {homeMeasure && (
+          <Card pad>
+            <CardLabel>Recorded at home · {MEASURES[homeMeasure].label}</CardLabel>
+            {MEASURE_KINDS.filter(k => homeLatest[k]).length > 1 && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 10 }}>
+                {MEASURE_KINDS.filter(k => homeLatest[k]).map(k => (
+                  <Chip
+                    key={k}
+                    label={MEASURES[k].short}
+                    on={k === homeMeasure}
+                    onPress={async () => {
+                      setHomeMeasure(k)
+                      if (appt?.patient_id) setHomeSeries(await getReadingSeries(appt.patient_id, k, 30))
+                    }}
+                  />
+                ))}
+              </View>
+            )}
+            <View style={{ marginTop: 12 }}>
+              <ReadingTrend kind={homeMeasure} series={homeSeries} width={Math.max(220, winWidth - 68)} height={140} />
+            </View>
+            <Text style={{ fontSize: 11, lineHeight: 16, color: t.q.ink60, marginTop: 8 }}>
+              Entered by the patient or their caregiver on their own device. Self-reported, not
+              clinic-measured — treat it as a trend rather than as a verified value.
+            </Text>
+          </Card>
+        )}
+
         <SectionHead title="Allergies" />
         {historyFailed ? (
           <Notice tone="amber" icon="alert-circle-outline">
@@ -291,7 +386,7 @@ export function PatientDetailsScreen({ navigation, route }: Props) {
           </>
         )}
 
-        <SectionHead title={meds.length ? `Medications · ${meds.length}` : 'Medications'} />
+        <SectionHead title="Medications" meta={meds.length ? `${meds.length} active` : undefined} />
         <Card>
           {meds.length === 0 ? (
             <Empty icon="medkit-outline" title="None recorded"
@@ -326,7 +421,17 @@ export function PatientDetailsScreen({ navigation, route }: Props) {
         )}
       </Body>
 
+      {/* The handoff pins the last blood pressure to the bottom bar, which is
+          the right figure to leave on screen: it is the one number a doctor
+          carries into the decision the two buttons beside it make. The visit
+          date stays, because a BP with no date is not a reading. */}
       <BottomBar meta={<>
+        {latest?.bp_systolic != null && latest?.bp_diastolic != null && (
+          <>
+            <Mono size={12} weight="700">BP {latest.bp_systolic}/{latest.bp_diastolic}</Mono>
+            <Text style={{ marginHorizontal: 7, color: t.q.ink60 }}>·</Text>
+          </>
+        )}
         <Mono size={12} weight="600" color={t.q.ink60}>
           {new Date(appt.appointment_date + 'T00:00:00').toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'short' })}
           {appt.start_time ? ` · ${appt.start_time.slice(0, 5)}` : ''}

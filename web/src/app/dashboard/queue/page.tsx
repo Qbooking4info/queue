@@ -31,7 +31,7 @@ function statusColor(s: string) {
   if (s === 'checked_in')       return { bg: 'rgba(59,130,246,0.12)', text: '#60a5fa', border: 'rgba(59,130,246,0.3)' }
   if (s === 'in_progress')      return { bg: 'rgba(239,159,39,0.12)', text: '#EF9F27', border: 'rgba(239,159,39,0.3)' }
   if (s === 'completed')        return { bg: 'rgba(34,197,94,0.12)',  text: '#4ade80', border: 'rgba(34,197,94,0.3)' }
-  if (s === 'cancelled' || s === 'no_show') return { bg: 'rgba(220,60,60,0.10)', text: '#f07070', border: 'rgba(220,60,60,0.25)' }
+  if (s === 'cancelled' || s === 'no_show') return { bg: 'rgba(220,60,60,0.10)', text: 'var(--danger)', border: 'rgba(220,60,60,0.25)' }
   return { bg: 'rgba(255,255,255,0.06)', text: 'rgba(255,255,255,0.55)', border: 'rgba(255,255,255,0.12)' }
 }
 
@@ -193,12 +193,12 @@ export default function QueuePage() {
       </div>
 
       {actionError && (
-        <div style={{ background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-          borderRadius: 10, padding: '10px 14px', fontSize: 12, color: '#f07070',
+        <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+          borderRadius: 10, padding: '10px 14px', fontSize: 12, color: 'var(--danger)',
           marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{display:'flex',alignItems:'center',gap:4}}><svg width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2'><path d='M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z'/><line x1='12' y1='9' x2='12' y2='13'/><line x1='12' y1='17' x2='12.01' y2='17'/></svg>{actionError}</span>
           <button onClick={() => setActionError('')}
-            style={{ background: 'none', border: 'none', color: '#f07070', cursor: 'pointer', display: 'flex' }}><X size={14} /></button>
+            style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', display: 'flex' }}><X size={14} /></button>
         </div>
       )}
 

@@ -52,7 +52,7 @@ const EMPTY_RESPONSE = {
   total: 0, completed: 0, cancelled: 0, noShow: 0, open: 0, uniquePatients: 0,
   byType: { inPerson: 0, virtual: 0, homeVisit: 0 },
   avgWaitMinutes: null, avgConsultMinutes: null,
-  rating: { avg: null, count: 0 }, monthly: [],
+  rating: { avg: null, count: 0 }, monthly: [], daily: [],
 }
 
 export async function GET(req: NextRequest) {
@@ -167,9 +167,37 @@ async function handleGET(req: NextRequest) {
     })
     const monthly = MONTH_NAMES.slice(0, curMonth + 1).map((m, i) => ({ month: m, count: counts[i] }))
 
+    // Visits per day, for the chart the 2026-11-30 doctor handoff draws above
+    // the monthly one. Binned from `rows`, which are already in hand, so this
+    // costs no extra query -- and it deliberately covers the *last 14 days of
+    // the selected range* rather than the last 14 days full stop, so the chart
+    // cannot disagree with the figures above it when the doctor has picked a
+    // month in the past.
+    //
+    // Every day in the window gets a row, including the zeros. A chart that
+    // silently drops empty days closes the gaps and turns two quiet clinic days
+    // into a smooth week, which is the opposite of what a doctor looks at this
+    // for. The weekday initial is left to the client: the server does not know
+    // the reader's locale.
+    const DAYS = 14
+    const dayCounts = new Map<string, number>()
+    rows.forEach(r => {
+      if (r.appointment_date) dayCounts.set(r.appointment_date, (dayCounts.get(r.appointment_date) ?? 0) + 1)
+    })
+    const rangeEnd = new Date(to + 'T00:00:00')
+    const rangeStart = new Date(from + 'T00:00:00')
+    const daily: { date: string; count: number }[] = []
+    for (let i = DAYS - 1; i >= 0; i--) {
+      const d = new Date(rangeEnd)
+      d.setDate(d.getDate() - i)
+      if (d < rangeStart) continue
+      const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+      daily.push({ date: key, count: dayCounts.get(key) ?? 0 })
+    }
+
     return NextResponse.json({
       total: rows.length, completed: completed.length, cancelled, noShow, open, uniquePatients,
-      byType, avgWaitMinutes, avgConsultMinutes, rating, monthly,
+      byType, avgWaitMinutes, avgConsultMinutes, rating, monthly, daily,
     })
   } catch (e: unknown) {
     return Errors.internal(e instanceof Error ? e.message : String(e))

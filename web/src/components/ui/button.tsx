@@ -32,11 +32,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       md: 'px-4 py-2.5 text-sm',
       lg: 'px-6 py-3.5 text-base',
     }
-    // forest's accent (#0F766E) is bright enough that white text on it reads worse
-    // than near-black -- LinkDoctorModal and others had already independently
-    // hand-wrote the same `C.id === 'forest' ? '#061208' : '#fff'` check (matching
-    // the identical convention found on the mobile side of this same fix).
-    const onPrimary = C.id === 'forest' ? '#061208' : '#fff'
+    // The label on a filled accent is NOT always white. The dark theme's accent
+    // (#2DD4BF) is bright enough that white on it measures 1.70:1, so dark uses
+    // the accent's own near-black (9.09:1) and light uses white (5.48:1).
+    // --on-accent is where that pair now lives: a dozen files had each
+    // hand-written the same theme check, which is a dozen chances to get it
+    // backwards.
+    const onPrimary = 'var(--on-accent)'
     const variantStyle: React.CSSProperties = {
       primary: { background: C.accent, color: onPrimary },
       outline: { background: 'transparent', border: `1px solid ${C.border}`, color: C.textSub },

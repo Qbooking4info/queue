@@ -80,6 +80,9 @@ export function MyCareScreen({ navigation }: Props) {
           <Row icon="checkbox-outline" title="Care plans" sub="Tasks and readings your hospital set"
             chevron onPress={() => navigation.navigate('CarePlans')} />
           <Hair />
+          <Row icon="stats-chart-outline" title="My progress" sub="How consistently you keep your plan, and your readings"
+            chevron onPress={() => navigation.navigate('CareProgress')} />
+          <Hair />
           <Row icon="medkit-outline" title="Prescriptions" sub="Medicines, notes and diagnoses"
             chevron onPress={() => navigation.navigate('Prescriptions')} />
           <Hair />
@@ -97,6 +100,20 @@ export function MyCareScreen({ navigation }: Props) {
           <Hair />
           <Row icon="people-outline" title="Dependents" sub="People whose care you manage"
             chevron onPress={() => navigation.navigate('Dependents')} />
+        </Card>
+
+        {/* Sharing and caregivers are grouped away from the care tasks on
+            purpose: both are about who else can see or touch this record, which
+            is a different question from what the patient has to do today, and
+            mixing them is how somebody grants access while looking for a tick
+            box. */}
+        <SectionHead title="Who can see your care" />
+        <Card>
+          <Row icon="share-outline" title="Sharing" sub="Let your doctor, family or another patient follow your progress"
+            chevron onPress={() => navigation.navigate('ShareProgress')} />
+          <Hair />
+          <Row icon="person-outline" title="My caregivers" sub="People who help manage your care, and what they can do"
+            chevron onPress={() => navigation.navigate('MyCaregivers')} />
         </Card>
       </Body>
     </Screen>

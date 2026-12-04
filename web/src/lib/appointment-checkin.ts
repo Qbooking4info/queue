@@ -25,7 +25,15 @@ import { todayLocalDate } from '@/lib/dashboard-utils'
 // it in would put the patient in front of a doctor on the strength of a request
 // nobody accepted. The database guard only makes 'rejected' final, so this is
 // the only place the distinction is enforced.
-const UNAPPROVED = ['pending_approval', 'pending_review']
+//
+// 'expired' belongs here too, and did not before. 20261124000001 added that
+// state for an approval nobody ever decided, and its cron closes one out when
+// the booking's date simply goes by -- which leaves status = 'pending' with
+// approval_status = 'expired'. 'pending' is a checked-in-able status, so an
+// undecided booking BECAME queueable at the moment it expired. The patient
+// would have been put in front of a doctor on a request the hospital never
+// accepted, with no approval step left to catch it.
+const UNAPPROVED = ['pending_approval', 'pending_review', 'expired']
 
 export async function checkInAppointment(
   db: ReturnType<typeof createAdminClient>, appointmentId: string,
@@ -38,6 +46,13 @@ export async function checkInAppointment(
   if (fetchErr || !appt) return { ok: false, error: 'Appointment not found' }
 
   const approval = (appt as { approval_status?: string | null }).approval_status
+  if (approval === 'expired') {
+    return {
+      ok: false,
+      error: 'This booking closed without anyone approving it, so it cannot be checked in. '
+        + 'Book the patient in again as a walk-in, or reschedule it to today.',
+    }
+  }
   if (approval && UNAPPROVED.includes(approval)) {
     return { ok: false, error: 'This booking is still waiting for the hospital to approve it.' }
   }

@@ -69,16 +69,38 @@ export function WalkInBookingScreen({ navigation }: Props) {
   }, [hospitalId])
 
   async function handleLookup() {
-    const query = patientNumber.trim() || patientPhone.trim()
-    if (!query) return
+    const typed = patientNumber.trim() || patientPhone.trim()
+    if (!typed) return
     setLookupLoading(true)
     try {
       const { data: { session } } = await supabase.auth.getSession()
       const jwt = session?.access_token
-      const param = patientNumber.trim() ? `patientNumber=${encodeURIComponent(patientNumber.trim())}` : `phone=${encodeURIComponent(patientPhone.trim())}`
+      // One field takes either identifier, so decide which it is rather than
+      // always asking by patient number -- a desk that typed a phone number in
+      // here was told "patient not found" for a patient who was registered,
+      // because the number was compared against users.patient_number.
+      //
+      // A patient number is QB-001326: letters, a dash, digits. A phone number
+      // is digits with at most a leading + and some spacing. Anything with a
+      // letter in it is therefore a patient number, and only a run of digits is
+      // tried as a phone.
+      const isPhone = /^\+?[\d\s()-]{6,}$/.test(typed)
+      const param = isPhone
+        ? `phone=${encodeURIComponent(typed.replace(/[\s()-]/g, ''))}`
+        : `patientNumber=${encodeURIComponent(typed)}`
       const res = await fetch(`${API_URL}/api/appointments/walkin?${param}`, {
         headers: { Authorization: `Bearer ${jwt}` },
       })
+      if (!res.ok) {
+        // 401/403 here means the session or the staff role, not the patient --
+        // saying "not found" would send the desk hunting for the wrong problem.
+        const detail = await res.json().catch(() => null)
+        Alert.alert('Could not search',
+          detail?.error === 'Forbidden'
+            ? 'Your account is not allowed to look up patients at this hospital.'
+            : (detail?.error ?? `The server refused the search (${res.status}).`))
+        return
+      }
       const body = await res.json()
       if (body.found && body.patient) {
         setFoundPatient(body.patient)
@@ -125,7 +147,10 @@ export function WalkInBookingScreen({ navigation }: Props) {
           hospitalId,
           patientName: patientName.trim(),
           patientPhone: patientPhone.trim() || null,
-          patientNumber: foundPatient?.patient_number || null,
+          // Send what was typed as well as what was matched: the lookup only
+          // surfaces a patient who has booked here before, but the server
+          // re-checks both identifiers and links the row when it can.
+          patientNumber: foundPatient?.patient_number || patientNumber.trim() || null,
           patientId: foundPatient?.id || null,
           doctorId: doctorId || null,
           clinicId: clinicId || null,
@@ -189,8 +214,17 @@ export function WalkInBookingScreen({ navigation }: Props) {
               {checkInError} Check them in from the queue to give them a number.
             </Notice>
           ) : (
+            // A number comes from renumber_doctor_queue, which only runs for an
+            // appointment that HAS a doctor. Registered against "next
+            // available", the patient is genuinely on the queue -- they appear
+            // in the front desk's "Arrived, no doctor yet" band, ordered by
+            // when they walked in -- but they have no number until a doctor is
+            // assigned. This used to say the number "appears on the queue
+            // screen", which it never did, so the desk went looking for a
+            // number that was never going to exist.
             <Notice tone="neutral" icon="information-circle-outline">
-              They are checked in. Their number appears on the queue screen.
+              They are on the queue, in arrival order. Their number is issued once a doctor is
+              assigned — do that from the queue screen.
             </Notice>
           )}
 
@@ -203,7 +237,7 @@ export function WalkInBookingScreen({ navigation }: Props) {
                 : 'Add their phone number next time so they get updates',
               queueNumber != null
                 ? `They are number ${queueNumber} in today's queue`
-                : 'They will be given a queue number at check-in',
+                : 'They are in the queue by arrival time, and get a number when a doctor is assigned',
             ].map((line, i) => (
               <View key={line} style={{ flexDirection: 'row', gap: 12, paddingVertical: 7 }}>
                 <Mono size={13} weight="700" color={t.q.primary}>{i + 1}</Mono>
@@ -233,7 +267,14 @@ export function WalkInBookingScreen({ navigation }: Props) {
   // ── Intake ────────────────────────────────────────────────────────────────
   return (
     <Screen>
-      <AppBar large title="Walk-in" />
+      {/* A desk that opened Walk-in for somebody who turns out not to be
+          present needs the other flow, and used to have to go hunting for it.
+          A walk-in is checked in on the spot and issued a queue number; a
+          booking is a date in the patient's own app. */}
+      <AppBar large title="Walk-in" right={
+        <Btn label="Book a date" small variant="secondary" icon="calendar-number-outline"
+          onPress={() => navigation.navigate('BookForPatient')} />
+      } />
 
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}>
@@ -250,7 +291,7 @@ export function WalkInBookingScreen({ navigation }: Props) {
               label="Phone number or Patient ID"
               value={patientNumber}
               onChangeText={setPatientNumber}
-              placeholder="K7M3QX, or their phone number"
+              placeholder="QB-001326, or their phone number"
               autoCapitalize="characters"
             />
             <Btn
@@ -393,8 +434,9 @@ export function WalkInBookingScreen({ navigation }: Props) {
 
           <View style={{ paddingHorizontal: 20, paddingTop: 16 }}>
             <Text style={{ fontSize: 12, lineHeight: 18, color: t.q.ink60 }}>
-              Registering a walk-in checks them in straight away, which is what gives them their queue
-              number.
+              Registering a walk-in checks them in straight away. Pick a doctor above to give them a
+              queue number now; on “next available” they join the queue by arrival time and are
+              numbered when a doctor is assigned.
             </Text>
           </View>
         </Body>

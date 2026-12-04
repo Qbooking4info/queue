@@ -58,6 +58,10 @@ export function StaffMoreScreen({ navigation }: Props) {
       { icon: 'medical-outline' as const, label: 'Ambulance desk', sub: 'Patients being brought here', onPress: () => navigation.navigate('AmbulanceRequests') },
       { icon: 'medkit-outline' as const, label: 'Request ambulance', sub: 'Transfer a patient out', onPress: () => navigation.navigate('RequestAmbulance') },
     ] : []),
+    // Above the capacity and lab rows because it is the one here a desk opens
+    // many times a day: somebody rings, or is told at discharge to come back,
+    // and the desk needs a date in the patient's own app before they hang up.
+    { icon: 'calendar-number-outline', label: 'Book for a patient', sub: 'Secure a date using their Patient ID', onPress: () => navigation.navigate('BookForPatient') },
     { icon: 'bed-outline', label: 'Ward & triage capacity', sub: 'What patients and crews are told', onPress: () => navigation.navigate('Beds') },
     ...(isAdmin || isClinicAdmin ? [
       { icon: 'videocam-outline' as const, label: 'Virtual care', sub: 'Video consultations', onPress: () => navigation.navigate('VirtualCare') },

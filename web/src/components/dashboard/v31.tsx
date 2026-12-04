@@ -39,7 +39,7 @@ export function Button({ children, onClick, variant = 'secondary', disabled, typ
   type?: 'button' | 'submit'; ariaLabel?: string
 }) {
   const { theme: C } = useTheme()
-  const onAccent = C.id === 'forest' ? '#04201D' : '#FFFFFF'
+  const onAccent = 'var(--on-accent)'
   const look: Record<string, CSSProperties> = {
     primary:   { height: 44, padding: '0 18px', borderRadius: 13, border: 'none', background: C.accent, color: onAccent, fontWeight: 700, fontSize: 14 },
     secondary: { height: 36, padding: '0 12px', borderRadius: 10, border: `1px solid ${C.border}`, background: C.card, color: C.text, fontWeight: 600, fontSize: 13 },
@@ -66,7 +66,7 @@ export function Segmented<K extends string>({ options, value, onChange, label }:
         return (
           <button key={o.key} type="button" aria-pressed={on} onClick={() => onChange(o.key)}
             style={{ height: 38, padding: '0 14px', borderRadius: 99, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer',
-              ...(on ? { background: C.accent, color: C.id === 'forest' ? '#04201D' : '#FFFFFF', border: `1px solid ${C.accent}` }
+              ...(on ? { background: C.accent, color: 'var(--on-accent)', border: `1px solid ${C.accent}` }
                      : { background: C.card, color: C.textSub, border: `1px solid ${C.border}` }) }}>
             {o.label}{o.count != null ? ` · ${o.count}` : ''}
           </button>

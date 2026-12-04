@@ -9,13 +9,13 @@ import { fmtLocalDate } from '@/lib/dashboard-utils'
 export const dynamic = 'force-dynamic'
 
 const STATUS_COLOR: Record<string, string> = {
-  pending:     'text-amber-400 bg-amber-500/10 border-amber-500/20',
-  confirmed:   'text-green-400 bg-green-500/10 border-green-500/20',
-  checked_in:  'text-blue-400 bg-blue-500/10 border-blue-500/20',
-  in_progress: 'text-blue-400 bg-blue-500/10 border-blue-500/20',
-  completed:   'text-gray-500 bg-white/5 border-white/10',
-  cancelled:   'text-red-400 bg-red-500/10 border-red-500/20',
-  no_show:     'text-red-400 bg-red-500/10 border-red-500/20',
+  pending:     'text-[var(--warning)] bg-[var(--warning-bg)] border-[var(--warning-border)]',
+  confirmed:   'text-[var(--success)] bg-[var(--success-bg)] border-[var(--success-border)]',
+  checked_in:  'text-[var(--info)] bg-[var(--info-bg)] border-[var(--info-border)]',
+  in_progress: 'text-[var(--info)] bg-[var(--info-bg)] border-[var(--info-border)]',
+  completed:   'text-[var(--text-faint)] bg-[var(--row-alt)] border-[var(--border-med)]',
+  cancelled:   'text-[var(--danger)] bg-[var(--danger-bg)] border-[var(--danger-border)]',
+  no_show:     'text-[var(--danger)] bg-[var(--danger-bg)] border-[var(--danger-border)]',
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -111,15 +111,15 @@ export default async function FrontDeskPage({ searchParams }: { searchParams: Pr
       <div className="flex items-start justify-between mb-6 flex-wrap gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Front Desk Queue</h1>
-          <p className="text-sm text-[#7A9089] mt-0.5">
+          <p className="text-sm text-[var(--text-muted)] mt-0.5">
             {new Date(selectedDate + 'T00:00:00').toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
           </p>
         </div>
         {/* Date picker */}
         <form method="get" className="flex items-center gap-2">
           <input type="date" name="date" defaultValue={selectedDate}
-            className="bg-[#111915] border border-white/10 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-green-500/50" />
-          <button type="submit" className="px-4 py-2 bg-green-500/10 border border-green-500/20 text-green-400 text-sm font-semibold rounded-xl hover:bg-green-500/20 transition-all">
+            className="bg-[var(--card)] border border-[var(--border-med)] rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[var(--success-border)]" />
+          <button type="submit" className="px-4 py-2 bg-[var(--success-bg)] border border-[var(--success-border)] text-[var(--success)] text-sm font-semibold rounded-xl hover:bg-[var(--success-bg)] transition-all">
             Go
           </button>
         </form>
@@ -128,22 +128,22 @@ export default async function FrontDeskPage({ searchParams }: { searchParams: Pr
       {/* Stats row */}
       <div className="grid grid-cols-3 gap-3 mb-6">
         {[
-          { label: 'Awaiting',    value: pending ?? 0,    color: 'text-amber-400' },
-          { label: 'Checked In',  value: checkedIn ?? 0,  color: 'text-blue-400'  },
-          { label: 'In Queue',    value: appointments?.length ?? 0, color: 'text-green-400' },
+          { label: 'Awaiting',    value: pending ?? 0,    color: 'text-[var(--warning)]' },
+          { label: 'Checked In',  value: checkedIn ?? 0,  color: 'text-[var(--info)]'  },
+          { label: 'In Queue',    value: appointments?.length ?? 0, color: 'text-[var(--success)]' },
         ].map(s => (
-          <div key={s.label} className="bg-[#111915] border border-white/7 rounded-2xl p-4 text-center">
+          <div key={s.label} className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 text-center">
             <div className={`text-2xl font-bold ${s.color}`}>{s.value}</div>
-            <div className="text-xs text-[#7A9089] mt-1">{s.label}</div>
+            <div className="text-xs text-[var(--text-muted)] mt-1">{s.label}</div>
           </div>
         ))}
       </div>
 
       {/* Queue list */}
       {!appointments?.length ? (
-        <div className="bg-[#111915] border border-white/7 rounded-2xl p-16 text-center text-[#4A6058]">
+        <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-16 text-center text-[var(--text-faint)]">
           <PartyPopper size={36} className="mx-auto mb-3" />
-          <div className="font-medium text-[#7A9089]">Queue is clear for this date</div>
+          <div className="font-medium text-[var(--text-muted)]">Queue is clear for this date</div>
         </div>
       ) : (
         <div className="flex flex-col gap-2">
@@ -155,13 +155,13 @@ export default async function FrontDeskPage({ searchParams }: { searchParams: Pr
             const referringClinic = Array.isArray((a as any).referring_clinic) ? (a as any).referring_clinic[0] : (a as any).referring_clinic
             const patientName  = patient?.full_name ?? a.walkin_patient_name ?? 'Walk-in Patient'
             const patientPhone = patient?.phone ?? a.walkin_patient_phone
-            const statusClass = STATUS_COLOR[a.status] ?? 'text-gray-400 bg-white/5 border-white/10'
+            const statusClass = STATUS_COLOR[a.status] ?? 'text-[var(--text-muted)] bg-[var(--row-alt)] border-[var(--border-med)]'
             const isEmergency = a.urgency === 'emergency'
             return (
-              <div key={a.id} className={`rounded-2xl p-4 border ${isEmergency ? 'bg-red-500/8 border-red-500/30' : 'bg-[#111915] border-white/7'}`}>
+              <div key={a.id} className={`rounded-2xl p-4 border ${isEmergency ? 'bg-[var(--danger-bg)] border-[var(--danger-border)]' : 'bg-[var(--card)] border-[var(--border)]'}`}>
                 <div className="flex items-start gap-4">
                   <div className={`w-10 h-10 rounded-xl border flex items-center justify-center text-lg font-bold shrink-0 ${
-                    isEmergency ? 'bg-red-500/15 border-red-500/30 text-red-400' : 'bg-white/5 border-white/7 text-[#7A9089]'
+                    isEmergency ? 'bg-[var(--danger-bg)] border-[var(--danger-border)] text-[var(--danger)]' : 'bg-[var(--row-alt)] border-[var(--border)] text-[var(--text-muted)]'
                   }`}>
                     {a.queue_position ?? idx + 1}
                   </div>
@@ -171,22 +171,22 @@ export default async function FrontDeskPage({ searchParams }: { searchParams: Pr
                         <div className="flex items-center gap-2">
                           <div className="font-semibold">{patientName}</div>
                           {isEmergency && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/15 border border-red-500/30 text-red-400 inline-flex items-center gap-1">
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--danger-bg)] border border-[var(--danger-border)] text-[var(--danger)] inline-flex items-center gap-1">
                               <AlertTriangle size={10} /> EMERGENCY
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-[#7A9089] mt-0.5">
+                        <div className="text-xs text-[var(--text-muted)] mt-0.5">
                           {doctor?.title} {doctor?.full_name} · {a.start_time?.slice(0, 5)} ·{' '}
                           <span className="inline-flex items-center gap-1 align-middle">
                             {a.type === 'virtual' ? <><Monitor size={11} /> Virtual</> : <><Building2 size={11} /> In-person</>}
                           </span>
                         </div>
                         {patientPhone && (
-                          <div className="text-xs text-[#4A6058] mt-0.5 flex items-center gap-1"><Phone size={11} /> {patientPhone}</div>
+                          <div className="text-xs text-[var(--text-faint)] mt-0.5 flex items-center gap-1"><Phone size={11} /> {patientPhone}</div>
                         )}
                         {referredBy && (
-                          <div className="text-xs text-blue-400 mt-1">
+                          <div className="text-xs text-[var(--info)] mt-1">
                             Referred by {[referredBy.title, referredBy.full_name].filter(Boolean).join(' ')}
                             {referringClinic?.name ? ` · ${referringClinic.name}` : ''}
                             {referringHospital?.name ? ` · ${referringHospital.name}` : ''}

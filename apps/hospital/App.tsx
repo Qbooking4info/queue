@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons'
 
 import { ThemeProvider, useTheme, V4_PALETTES } from '@queue/shared/contexts/ThemeContext'
 import { useQueueFonts } from '@queue/shared/hooks/useQueueFonts'
+import { AppLoading } from '@queue/shared/components/ui/AppLoading'
 import { AlertProvider }           from '@queue/shared/contexts/AlertContext'
 import { AuthProvider, useAuth }   from '@queue/shared/contexts/AuthContext'
 import { LocationProvider }        from '@queue/shared/contexts/LocationContext'
@@ -30,6 +31,7 @@ import { AdminDashboardScreen }    from './screens/admin/AdminDashboardScreen'
 import { FrontDeskQueueScreen }    from './screens/frontdesk/FrontDeskQueueScreen'
 import { FrontDeskProfileScreen }  from './screens/frontdesk/FrontDeskProfileScreen'
 import { WalkInBookingScreen }     from './screens/staff/WalkInBookingScreen'
+import { BookForPatientScreen }   from './screens/staff/BookForPatientScreen'
 import { StaffAppointmentsScreen } from './screens/staff/StaffAppointmentsScreen'
 import { StaffMoreScreen }         from './screens/staff/StaffMoreScreen'
 import { StaffAnalyticsScreen }    from './screens/staff/StaffAnalyticsScreen'
@@ -45,7 +47,7 @@ import { VirtualCareScreen } from './screens/staff/VirtualCareScreen'
 import { AmbulanceRequestsScreen }     from './screens/staff/AmbulanceRequestsScreen'
 import { AmbulanceAlertsScreen }       from './screens/staff/AmbulanceAlertsScreen'
 import { RequestAmbulanceScreen } from './screens/staff/RequestAmbulanceScreen'
-import { setStatusBarStyle } from 'expo-status-bar'
+import { StatusBar } from 'expo-status-bar'
 import { NoAccessScreen } from '@queue/shared/components/NoAccessScreen'
 import { HospitalMessagesScreen } from './screens/staff/HospitalMessagesScreen'
 import { StaffShiftsScreen } from './screens/staff/StaffShiftsScreen'
@@ -66,7 +68,7 @@ function HospitalAuthStack() {
   const { theme: t } = useTheme()
   return (
     <AuthStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
-      screenListeners={{ focus: () => setStatusBarStyle(t.isDark ? 'light' : 'dark', true) }}>
+      screenListeners={{ focus: () => StatusBar.setStyle(t.isDark ? 'light' : 'dark', true) }}>
       {/* Staff sign in through HospitalAuthScreen, which passes surface 'hospital'. The
           shared patient LoginScreen used to be registered here too, unreachable and
           pinned to the 'patient' surface -- had anything ever routed to it, it would
@@ -99,7 +101,7 @@ function StaffStack() {
     <StaffStackN.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
       // v4 screens sit on the canvas, not under a teal header, so the status-bar
       // icons follow the palette rather than being pinned light.
-      screenListeners={{ focus: () => setStatusBarStyle(t.isDark ? 'light' : 'dark', true) }}>
+      screenListeners={{ focus: () => StatusBar.setStyle(t.isDark ? 'light' : 'dark', true) }}>
       <StaffStackN.Screen name="StaffTabs"          component={StaffTabs} />
       <StaffStackN.Screen name="FrontDeskProfile"   component={FrontDeskProfileScreen as any} />
       <StaffStackN.Screen name="HospitalMessages"   component={HospitalMessagesScreen as any} />
@@ -116,6 +118,7 @@ function StaffStack() {
       <StaffStackN.Screen name="AmbulanceRequests"     component={AmbulanceRequestsScreen as any} />
       <StaffStackN.Screen name="Beds"                  component={BedsScreen as any} />
       <StaffStackN.Screen name="Patients"              component={PatientsScreen as any} />
+      <StaffStackN.Screen name="BookForPatient"        component={BookForPatientScreen as any} />
       <StaffStackN.Screen name="VirtualCare"           component={VirtualCareScreen as any} />
       <StaffStackN.Screen name="AmbulanceAlerts"       component={AmbulanceAlertsScreen as any} />
       <StaffStackN.Screen name="RequestAmbulance"      component={RequestAmbulanceScreen as any} />
@@ -131,7 +134,7 @@ function HospitalOnboardingStack() {
   const { theme: t } = useTheme()
   return (
     <OnboardStk.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}
-      screenListeners={{ focus: () => setStatusBarStyle(t.isDark ? 'light' : 'dark', true) }}>
+      screenListeners={{ focus: () => StatusBar.setStyle(t.isDark ? 'light' : 'dark', true) }}>
       <OnboardStk.Screen name="HospitalOnboarding" component={HospitalOnboardingScreen as any} />
     </OnboardStk.Navigator>
   )
@@ -230,7 +233,10 @@ function ThemedNav({ children }: { children: React.ReactNode }) {
 
 function App() {
   const fontsReady = useQueueFonts()
-  if (!fontsReady) return null
+  // The brand ground plus a delayed spinner, never a blank page: this used to
+  // `return null`, which on web is a white screen until the font loader gives
+  // up and reads as a crash.
+  if (!fontsReady) return <AppLoading />
   return (
     <ThemeProvider palettes={V4_PALETTES} defaultMode="light">
       <AlertProvider>

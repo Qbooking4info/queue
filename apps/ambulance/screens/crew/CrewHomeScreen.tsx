@@ -69,7 +69,7 @@ function hhmm(iso: string | null | undefined): string | null {
 
 export function CrewHomeScreen() {
   const navigation = useNavigation<any>()
-  const { theme: t } = useTheme()
+  const { theme: t, setDuty } = useTheme()
   const [activeJob, setActiveJob]     = useState<ActiveJob | null>(null)
   const [offers,    setOffers]        = useState<PendingOffer[]>([])
   const [loading,   setLoading]       = useState(true)
@@ -87,6 +87,9 @@ export function CrewHomeScreen() {
   const [runs, setRuns] = useState<CrewRun[]>([])
   const [dutyBusy, setDutyBusy] = useState<string | null>(null)
   const [locationDenied, setLocationDenied] = useState(false)
+  /** Metres of uncertainty on the last fix this phone took, or null before the
+   *  first one. Device-local: never read back from the server. */
+  const [accuracyM, setAccuracyM] = useState<number | null>(null)
   // A run that vanished from under the crew. RLS lets a crew read their job only
   // while it is active, so a dispatch cancellation does not arrive as a status --
   // the row simply stops being readable. Without this the screen just snapped
@@ -99,6 +102,15 @@ export function CrewHomeScreen() {
   // A crew member is normally attached to one rig. If they can operate several,
   // the on-duty one wins — that's the unit dispatch will actually offer jobs to.
   const onDutyUnit = units.find(u => u.on_duty) ?? null
+
+  // The whole app is coloured by duty, so the palette has to follow the toggle
+  // on this screen as well as the state read at launch. Held until the units
+  // have actually loaded: an empty list during the first fetch is not the same
+  // as being off duty, and flashing the off-duty palette would say it was.
+  useEffect(() => {
+    if (loading) return
+    setDuty(onDutyUnit ? 'on_duty' : 'off_duty')
+  }, [loading, onDutyUnit, setDuty])
 
   const load = useCallback(async () => {
     try {
@@ -233,6 +245,13 @@ export function CrewHomeScreen() {
         }
         setLocationDenied(false)
         const pos = await ExpoLocation.getCurrentPositionAsync({ accuracy: ExpoLocation.Accuracy.Balanced })
+        // Kept, not just sent. The handoff shows a "GPS +/- 8 m" figure on the
+        // idle screen and this is the only place that number exists: it is the
+        // phone's own estimate, which is exactly what a crew needs when they are
+        // on duty and wondering why dispatch is not offering them anything. The
+        // server's staleness figure ("last fix 240s ago") answers a different
+        // question and cannot answer this one.
+        setAccuracyM(pos.coords.accuracy ?? null)
         await sendLocationPing(pingUnitId, [{
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
@@ -697,6 +716,17 @@ export function CrewHomeScreen() {
                     <DetailLine label="Care tier" value={u.vehicle_tier} />
                     <DetailLine label="Last fix"
                       value={u.seconds_since_ping != null ? `${u.seconds_since_ping}s ago` : 'never'} />
+                    {/* Only on the unit this phone is actually pinging for: the
+                        accuracy is this device's, so showing it against a second
+                        unit the crew merely has access to would be a lie about
+                        where that ambulance is. Rounded to the metre -- a GPS
+                        estimate of 8.4213 m is false precision. */}
+                    {u.ambulance_id === pingUnitId && (
+                      <DetailLine label="GPS"
+                        value={locationDenied ? 'off on this phone'
+                          : accuracyM != null ? `±${Math.round(accuracyM)} m`
+                          : 'waiting for a fix'} />
+                    )}
                     {!!u.shift_ends_at && <DetailLine label="Shift ends" value={hhmm(u.shift_ends_at) ?? '—'} last />}
                   </View>
                 </Card>
@@ -742,7 +772,7 @@ export function CrewHomeScreen() {
 
             {todayRuns.length > 0 && (
               <>
-                <SectionHead title={`Today · ${todayRuns.length}`} />
+                <SectionHead title="Today" meta={String(todayRuns.length)} />
                 <Card>
                   {todayRuns.map((r, i) => {
                     const cancelled = r.status.startsWith('cancelled')
