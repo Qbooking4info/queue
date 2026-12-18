@@ -367,7 +367,7 @@ export default function OverviewPage() {
       <div>
         <Header />
         {canManageBedSpace && hospital && (
-          <BedSpaceCard hospitalId={hospital.id} status={hospital.bed_space_status ?? 'unknown'} updatedAt={hospital.bed_space_updated_at ?? null} />
+          <BedSpaceCard hospitalId={hospital.id} status={hospital.bed_space_status ?? 'unknown'} updatedAt={hospital.bed_space_updated_at ?? null} free={hospital.beds_free ?? null} total={hospital.beds_total ?? null} reminderMinutes={hospital.bed_space_reminder_minutes ?? undefined} />
         )}
         <div className="dash-stat-grid-3" style={{ marginBottom: SPACE.xl }}>
           <StatCard icon={<CalendarDays size={18} />} label="Today's Appointments"

@@ -1,5 +1,8 @@
 import { useState } from 'react'
-import { Modal, View, TouchableOpacity, TextInput, ScrollView, StyleSheet } from 'react-native'
+import {
+  Modal, View, TouchableOpacity, TextInput, ScrollView, StyleSheet, useWindowDimensions,
+} from 'react-native'
+import { useKeyboardHeight } from '../lib/useKeyboardHeight'
 import { Text } from './ui/Typography'
 import { PrimaryButton } from './ui/v3'
 import { useTheme } from '../contexts/ThemeContext'
@@ -48,6 +51,8 @@ interface Props {
  * re-checks it in the UPDATE's WHERE clause.
  */
 export function RescheduleModal({ patientName, onClose, onConfirm }: Props) {
+  const kb = useKeyboardHeight()
+  const { height: screenH } = useWindowDimensions()
   const { theme: t } = useTheme()
   const [date, setDate] = useState(DATES[0].iso)
   const [time, setTime] = useState('')
@@ -67,8 +72,18 @@ export function RescheduleModal({ patientName, onClose, onConfirm }: Props) {
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={st.overlay}>
-        <View style={[st.card, { backgroundColor: t.cardBg, borderColor: t.cardBorder }]}>
+      {/* The card is centred, so the keyboard does not hide it outright -- but
+          the reason field and the confirm button are at its foot, and at 88% of
+          a short screen those are exactly what a keyboard covers. Padding the
+          overlay lifts the card into the space that is left, and the card's own
+          maxHeight shrinks so its ScrollView takes over instead of the content
+          running off the top. */}
+      <View style={[st.overlay, kb > 0 && { paddingBottom: kb + 12, justifyContent: 'flex-end' }]}>
+        <View style={[
+          st.card,
+          { backgroundColor: t.cardBg, borderColor: t.cardBorder },
+          kb > 0 && { maxHeight: Math.max(200, screenH - kb - 48) },
+        ]}>
           <Text style={[st.title, { color: t.textPrimary }]}>Reschedule appointment</Text>
           {!!patientName && <Text style={[st.sub, { color: t.textMuted }]}>{patientName}</Text>}
 

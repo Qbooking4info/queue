@@ -217,6 +217,20 @@ export function PatientConsultScreen({ navigation, route }: Props) {
   const isDone      = appt.status === 'completed'
   // Vitals only mean anything once the patient has actually been checked in.
   const canRecordVitals = appt.status === 'checked_in' || isInProgress
+  /**
+   * Findings, the diagnosis and the plan appear once the consultation is
+   * actually under way. Before that the screen is the patient as they arrived:
+   * who they are, why they came, and their vitals. A clinical note typed into
+   * an appointment nobody has started yet is a note against a consultation that
+   * may not happen, and the fields were the loudest thing on a screen whose job
+   * at that moment is to be read.
+   *
+   * Virtual visits are the exception, and not an arbitrary one: this screen
+   * cannot start one -- `canStart` excludes them, because the call screen is
+   * where a virtual consultation begins -- so gating on `in_progress` would lock
+   * a video consultation's notes behind a button that is not there.
+   */
+  const showClinical = isInProgress || isDone || isVirtual
   const bmi = calcBMI(weight, height)
   const isEmergency = appt.urgency === 'emergency'
 
@@ -355,49 +369,82 @@ export function PatientConsultScreen({ navigation, route }: Props) {
             </Notice>
           )}
 
-          <SectionHead title="Clinical notes" />
-          <Card>
-            <View style={{ padding: 14, gap: 12 }}>
-              <View style={{ gap: 6 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <CardLabel style={{ flex: 1 }}>Findings and plan</CardLabel>
-                  <Mono size={11} color={t.q.ink60}>{notes.length}/{NOTES_MAX}</Mono>
+          {/* Findings, and only findings.
+            *
+            * This field used to be labelled "Findings and plan" and asked for
+            * both. One box for two different things meant the plan was prose
+            * inside a note nobody downstream could read: a pharmacy cannot
+            * dispense from a paragraph, a laboratory cannot attach a result to
+            * one, and the patient cannot tick it off. The plan now has its own
+            * screen with rows -- drugs, tests, care-plan activities -- and this
+            * is what the doctor saw and thought. */}
+          {showClinical && (
+            <>
+              <SectionHead title="Findings" />
+              <Card>
+                <View style={{ padding: 14, gap: 12 }}>
+                  <View style={{ gap: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <CardLabel style={{ flex: 1 }}>Examination findings</CardLabel>
+                      <Mono size={11} color={t.q.ink60}>{notes.length}/{NOTES_MAX}</Mono>
+                    </View>
+                    <TextInput
+                      value={notes}
+                      onChangeText={v => { dirty.current = true; setNotes(v.slice(0, NOTES_MAX)) }}
+                      placeholder="History, examination, what you observed…"
+                      placeholderTextColor={t.q.ink60}
+                      multiline textAlignVertical="top" maxLength={NOTES_MAX}
+                      accessibilityLabel="Examination findings"
+                      style={{
+                        minHeight: 120, borderRadius: 14, borderWidth: 1, borderColor: t.q.line,
+                        backgroundColor: t.q.field, padding: 12, fontSize: 14, lineHeight: 20, color: t.q.ink,
+                      }} />
+                  </View>
+                  <View style={{ gap: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <CardLabel style={{ flex: 1 }}>Diagnosis</CardLabel>
+                      <Mono size={11} color={t.q.ink60}>{diag.length}/{DIAG_MAX}</Mono>
+                    </View>
+                    <TextInput
+                      value={diag}
+                      onChangeText={v => { dirty.current = true; setDiag(v.slice(0, DIAG_MAX)) }}
+                      placeholder="ICD-10 code or description…"
+                      placeholderTextColor={t.q.ink60}
+                      multiline textAlignVertical="top" maxLength={DIAG_MAX}
+                      accessibilityLabel="Diagnosis"
+                      style={{
+                        minHeight: 72, borderRadius: 14, borderWidth: 1, borderColor: t.q.line,
+                        backgroundColor: t.q.field, padding: 12, fontSize: 14, lineHeight: 20, color: t.q.ink,
+                      }} />
+                  </View>
+                  <Btn label={saved ? 'Saved' : 'Save findings'} icon={saved ? 'checkmark' : undefined}
+                    loading={saving} onPress={saveVitalsAndNotes} />
                 </View>
-                <TextInput
-                  value={notes}
-                  onChangeText={v => { dirty.current = true; setNotes(v.slice(0, NOTES_MAX)) }}
-                  placeholder="Observations, findings, treatment plan…"
-                  placeholderTextColor={t.q.ink60}
-                  multiline textAlignVertical="top" maxLength={NOTES_MAX}
-                  accessibilityLabel="Findings and plan"
-                  style={{
-                    minHeight: 120, borderRadius: 14, borderWidth: 1, borderColor: t.q.line,
-                    backgroundColor: t.q.field, padding: 12, fontSize: 14, lineHeight: 20, color: t.q.ink,
-                  }} />
-              </View>
-              <View style={{ gap: 6 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <CardLabel style={{ flex: 1 }}>Diagnosis</CardLabel>
-                  <Mono size={11} color={t.q.ink60}>{diag.length}/{DIAG_MAX}</Mono>
-                </View>
-                <TextInput
-                  value={diag}
-                  onChangeText={v => { dirty.current = true; setDiag(v.slice(0, DIAG_MAX)) }}
-                  placeholder="ICD-10 code or description…"
-                  placeholderTextColor={t.q.ink60}
-                  multiline textAlignVertical="top" maxLength={DIAG_MAX}
-                  accessibilityLabel="Diagnosis"
-                  style={{
-                    minHeight: 72, borderRadius: 14, borderWidth: 1, borderColor: t.q.line,
-                    backgroundColor: t.q.field, padding: 12, fontSize: 14, lineHeight: 20, color: t.q.ink,
-                  }} />
-              </View>
-              <Btn label={saved ? 'Saved' : 'Save notes'} icon={saved ? 'checkmark' : undefined}
-                loading={saving} onPress={saveVitalsAndNotes} />
-            </View>
-          </Card>
+              </Card>
 
-          {!isDone && (
+              {/* The plan, as its own door rather than a secondary button in the
+                * bottom bar. Physical visits reach it here: it used to be that a
+                * virtual call dropped the doctor into the plan when the call
+                * ended, so an in-person consultation was the only kind whose
+                * plan was two taps away and easy to miss. */}
+              <SectionHead title="The plan" />
+              <Card>
+                <Row icon="document-text-outline" iconTone="teal" title="Write the plan"
+                  sub="Medications, investigations and the care plan the patient follows at home"
+                  chevron
+                  onPress={() => navigation.navigate('ConsultationPlan', { appointmentId, patientName: patient?.full_name })} />
+              </Card>
+            </>
+          )}
+
+          {!showClinical && !isDone && (
+            <Notice tone="neutral" icon="lock-closed-outline">
+              Findings, the diagnosis and the plan open when you start the consultation. Until then
+              this screen shows what the patient came in with.
+            </Notice>
+          )}
+
+          {isInProgress && (
             <>
               <SectionHead title="During this consultation" />
               <Card>
@@ -432,13 +479,6 @@ export function PatientConsultScreen({ navigation, route }: Props) {
                 <Row icon="calendar-outline" title="Book follow-up"
                   sub="Their next visit at this hospital" chevron
                   onPress={() => setShowFollowUp(true)} />
-                <Hair />
-                <Row icon="checkbox-outline" iconTone="teal" title="Care plan"
-                  sub="Daily tasks the patient follows at home" chevron
-                  onPress={() => navigation.navigate('CarePlanCompose', {
-                    patientId: appt.patient_id,
-                    patientName: patient?.full_name,
-                  })} />
               </Card>
             </>
           )}
@@ -449,13 +489,9 @@ export function PatientConsultScreen({ navigation, route }: Props) {
                 Consultation completed. The patient sees the plan you send in My care.
               </Notice>
               <Card>
-                <Row icon="document-text-outline" iconTone="teal" title="Consultation plan"
-                  sub="Diagnosis, prescriptions, tests and follow-up" chevron
+                <Row icon="document-text-outline" iconTone="teal" title="The plan"
+                  sub="Diagnosis, medications, investigations and the care plan" chevron
                   onPress={() => navigation.navigate('ConsultationPlan', { appointmentId, patientName: patient?.full_name })} />
-                <Hair />
-                <Row icon="checkbox-outline" title="Care plan"
-                  sub="Daily tasks the patient follows at home" chevron
-                  onPress={() => navigation.navigate('CarePlanCompose', { patientId: appt.patient_id, patientName: patient?.full_name })} />
               </Card>
             </>
           )}
@@ -483,10 +519,6 @@ export function PatientConsultScreen({ navigation, route }: Props) {
                   { text: 'Cancel', style: 'cancel' },
                   { text: 'Complete', onPress: () => updateStatus('completed') },
                 ])} />
-            )}
-            {isInProgress && (
-              <Btn label="Plan" variant="secondary"
-                onPress={() => navigation.navigate('ConsultationPlan', { appointmentId, patientName: patient?.full_name })} />
             )}
             {!canStart && !isInProgress && (
               <Btn grow label="Waiting for check-in" variant="secondary" disabled onPress={() => {}} />

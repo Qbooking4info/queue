@@ -6,7 +6,10 @@ import { useTheme } from '../contexts/ThemeContext'
 import { haptics } from '../lib/haptics'
 import { supabase } from '../lib/supabase'
 import { getQueuePositionBounds } from '../lib/api'
-import { formatWait, formatQueueStanding, formatAsOf, isWaitStale } from '../lib/waitTime'
+import {
+  formatWait, formatQueueStanding, formatAsOf, isWaitStale,
+  formatUnassignedStanding, formatDoctorsAvailable,
+} from '../lib/waitTime'
 import { QueuePositionPicker } from './QueuePositionPicker'
 import type { AppointmentWithRelations } from '../lib/api'
 
@@ -39,6 +42,11 @@ export function LiveQueueCard({ appointment, onOpenDetail }: Props) {
   const [queueTotal, setQueueTotal] = useState<number | null>(null)
   const [emergenciesAhead, setEmergenciesAhead] = useState<number | null>(null)
   const [asOf, setAsOf] = useState<string | null>(null)
+  // No doctor assigned yet. The queue is then a range, not a number.
+  const [unassigned, setUnassigned] = useState(false)
+  const [minPosition, setMinPosition] = useState<number | null>(null)
+  const [maxPosition, setMaxPosition] = useState<number | null>(null)
+  const [doctorsAvailable, setDoctorsAvailable] = useState<number | null>(null)
   // Bumped on every tick so the staleness notice appears even when the poll
   // itself is what stopped working -- that is precisely the case where the
   // patient must not keep reading a frozen number as live.
@@ -56,6 +64,10 @@ export function LiveQueueCard({ appointment, onOpenDetail }: Props) {
       setQueueTotal(bounds.queueTotal)
       setEmergenciesAhead(bounds.emergenciesAhead)
       setAsOf(bounds.asOf)
+      setUnassigned(bounds.unassigned)
+      setMinPosition(bounds.minPosition)
+      setMaxPosition(bounds.maxPosition)
+      setDoctorsAvailable(bounds.doctorsAvailable)
     }
     const { data } = await supabase
       .from('vitals_audit_log')
@@ -76,6 +88,7 @@ export function LiveQueueCard({ appointment, onOpenDetail }: Props) {
   const isInProgress = status === 'in_progress'
   const stale = isWaitStale(asOf, now)
   const waitText = formatWait(estimatedWait)
+  const unassignedStanding = formatUnassignedStanding(minPosition, maxPosition, doctorsAvailable)
 
   return (
     <View style={[st.card, { backgroundColor: t.cardBg, borderColor: t.cardBorder }]}>
@@ -89,7 +102,9 @@ export function LiveQueueCard({ appointment, onOpenDetail }: Props) {
       </View>
 
       <Text style={[st.doctorName, { color: t.textPrimary }]}>
-        {appointment.doctor?.full_name ? `Dr. ${appointment.doctor.full_name}` : 'Doctor'}
+        {appointment.doctor?.full_name
+          ? `Dr. ${appointment.doctor.full_name}`
+          : unassigned ? 'A doctor will be assigned' : 'Doctor'}
       </Text>
       <Text style={[st.hospitalName, { color: t.textMuted }]}>{appointment.hospital?.name ?? ''}</Text>
 
@@ -106,7 +121,9 @@ export function LiveQueueCard({ appointment, onOpenDetail }: Props) {
         // appearing as an unexplained jump.
         <View style={st.queueBlock}>
           <Text style={[st.standing, { color: t.accent }]}>
-            {formatQueueStanding(ahead, emergenciesAhead)}
+            {unassigned
+              ? (unassignedStanding ?? 'Waiting for a doctor to be assigned')
+              : formatQueueStanding(ahead, emergenciesAhead)}
           </Text>
           <Text style={[st.waitText, { color: t.textPrimary }]}>
             {waitText ?? 'Wait time not available yet'}
@@ -114,11 +131,15 @@ export function LiveQueueCard({ appointment, onOpenDetail }: Props) {
           <Text style={[st.statLabel, { color: t.textMuted }]}>
             {stale
               ? 'Not updating — check your connection'
-              : [position != null ? `Position ${position}${queueTotal != null ? ` of ${queueTotal}` : ''}` : null,
-                 formatAsOf(asOf)].filter(Boolean).join(' · ')}
+              : (unassigned
+                  ? [formatDoctorsAvailable(doctorsAvailable), formatAsOf(asOf)].filter(Boolean).join(' · ')
+                  : [position != null ? `Position ${position}${queueTotal != null ? ` of ${queueTotal}` : ''}` : null,
+                     formatAsOf(asOf)].filter(Boolean).join(' · '))}
           </Text>
           <Text style={[st.hedge, { color: t.textMuted }]}>
-            Indicative — you may not be called in exactly this order.
+            {unassigned
+              ? 'A range until a doctor is assigned — your exact number comes then.'
+              : 'Indicative — you may not be called in exactly this order.'}
           </Text>
         </View>
       )}

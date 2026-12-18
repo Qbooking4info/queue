@@ -4,6 +4,7 @@ import { PartyPopper, Monitor, Building2, Phone, AlertTriangle } from 'lucide-re
 import { FrontDeskActions } from './FrontDeskActions'
 import { AutoRefresh } from './AutoRefresh'
 import { BedSpaceWidget } from '@/components/dashboard/BedSpaceWidget'
+import { BedSpaceReminder } from '@/components/dashboard/BedSpaceReminder'
 import { fmtLocalDate } from '@/lib/dashboard-utils'
 
 export const dynamic = 'force-dynamic'
@@ -76,7 +77,7 @@ export default async function FrontDeskPage({ searchParams }: { searchParams: Pr
       .or(dateFilter)
       .eq('status', 'checked_in'),
     db.from('hospitals')
-      .select('clinic_model, emergency_hours, bed_space_status, bed_space_updated_at')
+      .select('clinic_model, emergency_hours, bed_space_status, bed_space_updated_at, beds_free, beds_total, bed_space_reminder_minutes')
       .eq('id', adminRecord.hospital_id)
       .single(),
   ])
@@ -102,11 +103,25 @@ export default async function FrontDeskPage({ searchParams }: { searchParams: Pr
     <div className="flex-1 p-6 max-w-4xl mx-auto w-full">
       <AutoRefresh hospitalId={adminRecord.hospital_id} />
       {emergencyCapable && (
-        <BedSpaceWidget
-          hospitalId={adminRecord.hospital_id}
-          initialStatus={(hospital as any)?.bed_space_status ?? 'unknown'}
-          initialUpdatedAt={(hospital as any)?.bed_space_updated_at ?? null}
-        />
+        <>
+          <BedSpaceWidget
+            hospitalId={adminRecord.hospital_id}
+            initialStatus={(hospital as any)?.bed_space_status ?? 'unknown'}
+            initialUpdatedAt={(hospital as any)?.bed_space_updated_at ?? null}
+            initialFree={(hospital as any)?.beds_free ?? null}
+            initialTotal={(hospital as any)?.beds_total ?? null}
+            initialReminderMinutes={(hospital as any)?.bed_space_reminder_minutes ?? undefined}
+          />
+          {/* Cannot be dismissed -- only answering clears it. See BedSpaceReminder. */}
+          <BedSpaceReminder
+            hospitalId={adminRecord.hospital_id}
+            status={(hospital as any)?.bed_space_status ?? 'unknown'}
+            updatedAt={(hospital as any)?.bed_space_updated_at ?? null}
+            free={(hospital as any)?.beds_free ?? null}
+            total={(hospital as any)?.beds_total ?? null}
+            reminderMinutes={(hospital as any)?.bed_space_reminder_minutes ?? undefined}
+          />
+        </>
       )}
       <div className="flex items-start justify-between mb-6 flex-wrap gap-4">
         <div>

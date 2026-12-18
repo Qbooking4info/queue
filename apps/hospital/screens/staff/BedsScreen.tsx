@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, useEffect } from 'react'
 import { View, ActivityIndicator } from 'react-native'
 import { Text } from '@queue/shared/components/ui/Typography'
 import { useFocusEffect } from '@react-navigation/native'
@@ -9,116 +9,74 @@ import { supabase } from '@queue/shared/lib/supabase'
 import { haptics } from '@queue/shared/lib/haptics'
 import {
   Screen, AppBar, Body, Card, Row, Hair, SectionHead, Notice, Btn, BottomBar,
-  Stat, StatStrip, Mono, CardLabel, Field, Chip, Empty, IconBtn, type PillTone,
+  Stat, StatStrip, Mono, CardLabel, Field, Chip, Empty,
 } from '@queue/shared/components/q'
+import {
+  REMINDER_OPTIONS, DEFAULT_REMINDER_MINUTES, bedSpaceIsDue, minutesSince, humanMinutes,
+} from '@queue/shared/lib/bedSpace'
 
 const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '')
 
 const LIVE = new Set(['matched', 'en_route_to_patient', 'on_scene', 'transporting', 'arrived_at_destination'])
 
-type BedStatus = 'enough' | 'limited' | 'very_limited' | 'none'
-
-/**
- * What each status tells a patient choosing an emergency room, and a crew
- * choosing where to take someone. The wording is deliberately the same as the
- * patient app shows, so staff can see exactly what they are publishing.
- */
-const OPTIONS: { key: BedStatus; label: string; means: string; tone: PillTone }[] = [
-  { key: 'enough', label: 'Enough', means: 'Patients see "Beds: enough" and are not warned', tone: 'green' },
-  { key: 'limited', label: 'Limited', means: 'Patients see "Beds: limited"', tone: 'amber' },
-  { key: 'very_limited', label: 'Very limited', means: 'Patients must tick a warning before booking here', tone: 'amber' },
-  { key: 'none', label: 'None', means: 'Patients must tick a warning, and crews are steered elsewhere', tone: 'red' },
-]
-
 interface Inbound { id: string; status: string; eta_seconds: number | null; triage_level: number | null }
 
-type BedState = 'free' | 'occupied' | 'cleaning' | 'out_of_service'
-
-interface Bed {
-  id: string
-  label: string
-  ward: string | null
-  bed_type: string
-  status: BedState
-  status_changed_at: string
-  status_note: string | null
-}
-
-const BED_STATE: Record<BedState, { label: string; tone: PillTone; icon: string }> = {
-  free:           { label: 'Free',     tone: 'green',   icon: 'checkmark-circle-outline' },
-  occupied:       { label: 'Occupied', tone: 'neutral', icon: 'person-outline' },
-  cleaning:       { label: 'Cleaning', tone: 'amber',   icon: 'sparkles-outline' },
-  out_of_service: { label: 'Out',      tone: 'red',     icon: 'close-circle-outline' },
-}
-
-const BED_TYPES = ['general', 'icu', 'maternity', 'paediatric', 'isolation', 'emergency']
-
-/** Minutes since a timestamp. */
-function minsSince(iso: string | null): number | null {
-  if (!iso) return null
-  const ms = Date.now() - Date.parse(iso)
-  return Number.isFinite(ms) ? Math.max(0, Math.round(ms / 60_000)) : null
-}
-
-function human(mins: number | null): string | null {
-  if (mins == null) return null
-  if (mins < 60) return `${mins} min`
-  return `${Math.floor(mins / 60)} h`
-}
-
 /**
- * Ward & triage capacity.
+ * Emergency bed space.
  *
- * Two modes, and which one you get depends on whether the hospital has
- * entered its beds (hospital_beds, 20261121000004):
+ * This screen used to be "Ward & triage capacity": one of four words
+ * ('enough' | 'limited' | 'very_limited' | 'none') published by hand, plus a
+ * per-bed board of every ward in the building (hospital_beds, 20261121000004)
+ * that derived the word when a hospital had filled it in.
  *
- *   no beds  -- the one published word, set by hand. Exactly what this screen
- *               did before, and still the only option for a hospital that has
- *               not listed its beds.
- *   beds     -- the real board. The published word is then DERIVED from the
- *               beds by trigger, so the picker goes read-only: letting staff
- *               type a word that contradicts their own bed list is how a crew
- *               ends up at a full hospital.
+ * Both are gone (20261213000003). Nobody in a Nigerian hospital keeps a live
+ * per-bed register in a phone app, and bed space only ever mattered for one
+ * question: can the emergency department take this patient now. So this is two
+ * numbers -- free, and total -- entered by the emergency desk. "Limited" is 3
+ * beds at a 10-bed clinic and 300 at a 1000-bed one; the patient deciding
+ * whether to travel here, and the crew deciding where to drive, need the
+ * number. The published word still exists for every existing reader and is
+ * derived from these two by trigger.
+ *
+ * The desk also picks how often it is prompted (10 min to 5 h). It does not
+ * get to pick "never" -- see BedSpacePrompt.
  */
 export function BedsScreen({ navigation }: { navigation: any }) {
   const { theme: t } = useTheme()
   const { staffProfile } = useAuth()
   const hospitalId = staffProfile?.hospitalId
 
-  const [status, setStatus] = useState<BedStatus | null>(null)
+  const [free, setFree]           = useState('')
+  const [total, setTotal]         = useState('')
+  const [reminder, setReminder]   = useState<number>(DEFAULT_REMINDER_MINUTES)
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
-  const [inbound, setInbound] = useState<Inbound[]>([])
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState<BedStatus | null>(null)
+  const [inbound, setInbound]     = useState<Inbound[]>([])
+  const [loading, setLoading]     = useState(true)
+  const [saving, setSaving]       = useState(false)
+  const [, tick]                  = useState(0)
 
-  const [beds, setBeds] = useState<Bed[]>([])
-  const [bedBusy, setBedBusy] = useState<string | null>(null)
-  const [showAdd, setShowAdd] = useState(false)
-  const [newLabel, setNewLabel] = useState('')
-  const [newWard, setNewWard] = useState('')
-  const [newType, setNewType] = useState('general')
-  const [adding, setAdding] = useState(false)
+  // The "x min ago" line and the due warning have to move while the screen is
+  // open -- a desk leaves this up for a whole shift.
+  useEffect(() => {
+    const i = setInterval(() => tick(n => n + 1), 20_000)
+    return () => clearInterval(i)
+  }, [])
 
   const load = useCallback(async () => {
     // No hospital on the session means there is nothing to load and never
     // will be -- returning without clearing `loading` left the screen on a
     // spinner for ever rather than saying so.
     if (!hospitalId) { setLoading(false); return }
-    const [{ data }, { data: bedRows }] = await Promise.all([
-      supabase.from('hospitals')
-        .select('bed_space_status, bed_space_updated_at').eq('id', hospitalId).maybeSingle(),
-      supabase.from('hospital_beds')
-        .select('id, label, ward, bed_type, status, status_changed_at, status_note')
-        .eq('hospital_id', hospitalId)
-        .order('ward', { ascending: true, nullsFirst: true })
-        .order('label', { ascending: true }),
-    ])
+    const { data } = await supabase.from('hospitals')
+      .select('beds_free, beds_total, bed_space_updated_at, bed_space_reminder_minutes')
+      .eq('id', hospitalId).maybeSingle()
     if (data) {
-      const s = (data as any).bed_space_status
-      setStatus(OPTIONS.some(o => o.key === s) ? s : null)
-      setUpdatedAt((data as any).bed_space_updated_at ?? null)
+      const d = data as any
+      setFree(d.beds_free  == null ? '' : String(d.beds_free))
+      setTotal(d.beds_total == null ? '' : String(d.beds_total))
+      setUpdatedAt(d.bed_space_updated_at ?? null)
+      setReminder(d.bed_space_reminder_minutes ?? DEFAULT_REMINDER_MINUTES)
     }
-    setBeds((bedRows as Bed[] | null) ?? [])
     try {
       const { data: { session } } = await supabase.auth.getSession()
       if (session?.access_token) {
@@ -132,15 +90,20 @@ export function BedsScreen({ navigation }: { navigation: any }) {
             .map(r => ({ id: r.id, status: r.status, eta_seconds: r.eta_seconds ?? null, triage_level: r.triage_level ?? null })))
         }
       }
-    } catch { /* the capacity control still works without the ambulance list */ }
+    } catch { /* the count still works without the ambulance list */ }
     setLoading(false)
   }, [hospitalId])
 
   useFocusEffect(useCallback(() => { load() }, [load]))
 
-  async function publish(next: BedStatus) {
-    if (!hospitalId) return
-    setSaving(next)
+  /**
+   * Never throws. `fetch` rejects outright on a failed preflight, a dropped
+   * connection or a sleeping API -- and an unguarded reject here left the Save
+   * button spinning for ever, because the `setSaving(false)` after the call was
+   * skipped along with everything else. The desk saw a hang instead of a reason.
+   */
+  async function patch(body: Record<string, unknown>): Promise<any | null> {
+    if (!hospitalId) return null
     try {
       const { data: { session } } = await supabase.auth.getSession()
       const res = await fetch(`${API_URL}/api/hospitals/${hospitalId}/bed-space`, {
@@ -149,104 +112,59 @@ export function BedsScreen({ navigation }: { navigation: any }) {
           'Content-Type': 'application/json',
           ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
         },
-        body: JSON.stringify({ status: next }),
+        body: JSON.stringify(body),
       })
-      const body = await res.json().catch(() => ({}))
+      const payload = await res.json().catch(() => ({}))
       if (!res.ok) {
-        Alert.alert('Could not update', body?.error ?? 'Please try again in a moment.')
-        return
+        haptics.error()
+        Alert.alert('Could not update', payload?.error?.message ?? payload?.error ?? 'Please try again in a moment.')
+        return null
       }
-      haptics.success()
-      setStatus(next)
-      setUpdatedAt(body.bed_space_updated_at ?? new Date().toISOString())
-    } catch (e) {
-      Alert.alert('Could not update', e instanceof Error ? e.message : 'Please try again.')
-    } finally {
-      setSaving(null)
+      return payload
+    } catch {
+      haptics.error()
+      Alert.alert('Could not reach the hospital system',
+        'The bed count was not saved. Check the connection and try again.')
+      return null
     }
   }
 
-  /** Move one bed. The trigger re-derives the published word from the result. */
-  async function setBedStatus(bed: Bed, next: BedState) {
-    setBedBusy(bed.id)
-    const { error } = await supabase
-      .from('hospital_beds')
-      .update({ status: next } as any)
-      .eq('id', bed.id)
-    setBedBusy(null)
-    if (error) { haptics.error(); Alert.alert('Could not move that bed', error.message); return }
-    haptics.success()
-    load()
-  }
-
-  function askBedStatus(bed: Bed) {
-    haptics.tap()
-    Alert.alert(
-      `${bed.label}${bed.ward ? ` · ${bed.ward}` : ''}`,
-      'What is this bed doing?',
-      [
-        { text: 'Free', onPress: () => setBedStatus(bed, 'free') },
-        { text: 'Occupied', onPress: () => setBedStatus(bed, 'occupied') },
-        { text: 'Cleaning', onPress: () => setBedStatus(bed, 'cleaning') },
-        { text: 'Out of service', onPress: () => setBedStatus(bed, 'out_of_service') },
-        { text: 'Remove this bed', style: 'destructive', onPress: () => removeBed(bed) },
-        { text: 'Cancel', style: 'cancel' },
-      ],
-    )
-  }
-
-  async function removeBed(bed: Bed) {
-    const { error } = await supabase.from('hospital_beds').delete().eq('id', bed.id)
-    if (error) { haptics.error(); Alert.alert('Could not remove it', error.message); return }
-    haptics.success()
-    load()
-  }
-
-  async function addBed() {
-    if (!hospitalId || !newLabel.trim()) return
-    setAdding(true)
-    const { error } = await supabase.from('hospital_beds').insert({
-      hospital_id: hospitalId,
-      label: newLabel.trim(),
-      ward: newWard.trim() || null,
-      bed_type: newType,
-    } as any)
-    setAdding(false)
-    if (error) {
-      haptics.error()
-      Alert.alert('Could not add it',
-        error.code === '23505' ? `There is already a bed called ${newLabel.trim()}.` : error.message)
+  async function publish() {
+    const f = Number(free), tt = Number(total)
+    if (free.trim() === '' || total.trim() === '' || !Number.isInteger(f) || !Number.isInteger(tt)) {
+      Alert.alert('Two numbers needed', 'How many emergency beds are free, and how many there are in total.')
       return
     }
+    if (tt < 1) { Alert.alert('Check the total', 'Total beds must be at least 1.'); return }
+    if (f > tt) { Alert.alert('Check the numbers', 'Free beds cannot be more than the total.'); return }
+    setSaving(true)
+    const body = await patch({ bedsFree: f, bedsTotal: tt })
+    setSaving(false)
+    if (!body) return
     haptics.success()
-    setNewLabel(''); setShowAdd(false)
-    load()
+    setUpdatedAt(body.bed_space_updated_at ?? new Date().toISOString())
   }
 
-  const current = OPTIONS.find(o => o.key === status)
-  const staleMins = updatedAt
-    ? Math.max(0, Math.round((Date.now() - Date.parse(updatedAt)) / 60_000))
-    : null
-  // Bed space goes out of date in minutes, not hours. Past half an hour it is
-  // a guess, and the screen should say so rather than show it as current.
-  const stale = staleMins != null && staleMins > 30
+  async function pickInterval(minutes: number) {
+    haptics.tap()
+    const previous = reminder
+    setReminder(minutes)
+    const body = await patch({ reminderMinutes: minutes })
+    if (!body) setReminder(previous)
+  }
 
-  const tracked = beds.length > 0
-  const free = beds.filter(b => b.status === 'free').length
-  const occupied = beds.filter(b => b.status === 'occupied').length
-  const cleaning = beds.filter(b => b.status === 'cleaning').length
-  const outOfService = beds.filter(b => b.status === 'out_of_service').length
-  // A bed left mid-turnaround is the one a ward loses track of.
-  const stuckCleaning = beds.filter(b => b.status === 'cleaning' && (minsSince(b.status_changed_at) ?? 0) > 60)
-
-  const wards = [...new Set(beds.map(b => b.ward ?? 'Unassigned'))]
+  const freeNum  = free.trim()  === '' ? null : Number(free)
+  const totalNum = total.trim() === '' ? null : Number(total)
+  const reported = freeNum != null && totalNum != null && totalNum > 0
+  const mins = minutesSince(updatedAt)
+  const due  = bedSpaceIsDue(updatedAt, reminder)
+  const occupied = reported ? Math.max(0, (totalNum as number) - (freeNum as number)) : null
 
   return (
     <Screen>
-      <AppBar title="Ward & triage capacity"
-        sub={tracked ? `${beds.length} bed${beds.length === 1 ? '' : 's'}` : 'What you publish to patients and crews'}
-        onBack={navigation?.canGoBack?.() ? () => navigation.goBack() : undefined}
-        right={tracked ? <IconBtn name="add" label="Add a bed" onPress={() => setShowAdd(v => !v)} /> : undefined} />
+      <AppBar title="Emergency bed space"
+        sub="What patients and ambulance crews are told"
+        onBack={navigation?.canGoBack?.() ? () => navigation.goBack() : undefined} />
 
       {loading ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
@@ -259,148 +177,60 @@ export function BedsScreen({ navigation }: { navigation: any }) {
         </Card>
       ) : (
         <Body>
-          {tracked ? (
-            <>
-              <Card>
-                <StatStrip>
-                  <Stat label="Free" value={free}
-                    tone={free === 0 ? 'red' : undefined}
-                    note="ready for a patient" />
-                  <Stat label="Occupied" value={occupied} note="in use" />
-                  <Stat label="Cleaning" value={cleaning}
-                    tone={stuckCleaning.length > 0 ? 'amber' : undefined}
-                    note={stuckCleaning.length ? `${stuckCleaning.length} over an hour` : 'turning around'} />
-                  <Stat label="Out" value={outOfService} note="unusable" last />
-                </StatStrip>
-              </Card>
-
-              {/* The published word is derived from the beds now, so it is
-                  reported rather than chosen. */}
-              <Notice tone={current?.tone === 'red' ? 'red' : current?.tone === 'amber' ? 'amber' : 'teal'}
-                icon="megaphone-outline">
-                Patients and crews are being told <Text style={{ fontWeight: '700' }}>{current?.label?.toLowerCase() ?? 'unknown'}</Text>
-                {' '}— worked out from these beds, not typed. {current?.means ?? ''}
-              </Notice>
-
-              {stuckCleaning.length > 0 && (
-                <Notice tone="amber" icon="time-outline">
-                  {stuckCleaning.length === 1
-                    ? `${stuckCleaning[0].label} has been cleaning for ${human(minsSince(stuckCleaning[0].status_changed_at))}.`
-                    : `${stuckCleaning.length} beds have been cleaning for over an hour.`}
-                  {' '}A bed stuck in cleaning is a bed nobody can be sent to.
-                </Notice>
-              )}
-
-              {showAdd && (
-                <Card>
-                  <View style={{ padding: 14, gap: 12 }}>
-                    <CardLabel>Add a bed</CardLabel>
-                    <Field label="Label" value={newLabel} onChangeText={setNewLabel}
-                      placeholder="e.g. A-12" autoCapitalize="characters" />
-                    <Field label="Ward (optional)" value={newWard} onChangeText={setNewWard}
-                      placeholder="e.g. Male medical" />
-                    <View style={{ gap: 8 }}>
-                      <CardLabel>Type</CardLabel>
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                        {BED_TYPES.map(bt => (
-                          <Chip key={bt} label={bt} on={newType === bt}
-                            onPress={() => { haptics.tap(); setNewType(bt) }} />
-                        ))}
-                      </View>
-                    </View>
-                    <View style={{ flexDirection: 'row', gap: 10 }}>
-                      <Btn grow label="Cancel" variant="secondary" onPress={() => setShowAdd(false)} />
-                      <Btn grow label="Add bed" loading={adding} disabled={!newLabel.trim()} onPress={addBed} />
-                    </View>
-                  </View>
-                </Card>
-              )}
-
-              {wards.map(ward => {
-                const inWard = beds.filter(b => (b.ward ?? 'Unassigned') === ward)
-                const freeHere = inWard.filter(b => b.status === 'free').length
-                return (
-                  <View key={ward}>
-                    <SectionHead title={ward} meta={`${freeHere} of ${inWard.length} free`} />
-                    <Card>
-                      {inWard.map((bed, i) => {
-                        const meta = BED_STATE[bed.status]
-                        const since = human(minsSince(bed.status_changed_at))
-                        return (
-                          <View key={bed.id}>
-                            {i > 0 && <Hair />}
-                            <Row
-                              compact
-                              icon={meta.icon as any}
-                              iconTone={meta.tone}
-                              title={bed.label}
-                              sub={[bed.bed_type, since ? `${meta.label.toLowerCase()} ${since}` : null]
-                                .filter(Boolean).join(' · ')}
-                              pill={meta.label}
-                              pillTone={meta.tone}
-                              right={bedBusy === bed.id ? <ActivityIndicator size="small" color={t.q.primary} /> : undefined}
-                              onPress={() => askBedStatus(bed)} />
-                          </View>
-                        )
-                      })}
-                    </Card>
-                  </View>
-                )
-              })}
-            </>
-          ) : (
-            <>
-              {stale && (
-                <Notice tone="amber" icon="time-outline">
-                  This was last confirmed {human(staleMins)} ago. Crews are deciding where to take patients
-                  on it — confirm it or change it.
-                </Notice>
-              )}
-
-              <SectionHead title="What you are publishing" />
-              <Card>
-                {OPTIONS.map((o, i) => (
-                  <View key={o.key}>
-                    {i > 0 && <Hair />}
-                    <Row
-                      title={o.label}
-                      sub={o.means}
-                      tint={status === o.key}
-                      pill={status === o.key ? 'Live' : undefined}
-                      pillTone={o.tone}
-                      right={saving === o.key ? <ActivityIndicator size="small" color={t.q.primary} /> : undefined}
-                      onPress={() => publish(o.key)} />
-                  </View>
-                ))}
-              </Card>
-
-              <SectionHead title="Track it bed by bed" />
-              <Card>
-                <Empty
-                  icon="bed-outline"
-                  title="No beds listed yet"
-                  body="List your beds and this becomes a real board — free, occupied, cleaning, out of service — and the word above is worked out from them instead of typed from memory."
-                  action="Add the first bed"
-                  onAction={() => setShowAdd(true)} />
-              </Card>
-
-              {showAdd && (
-                <Card>
-                  <View style={{ padding: 14, gap: 12 }}>
-                    <CardLabel>Add a bed</CardLabel>
-                    <Field label="Label" value={newLabel} onChangeText={setNewLabel}
-                      placeholder="e.g. A-12" autoCapitalize="characters" />
-                    <Field label="Ward (optional)" value={newWard} onChangeText={setNewWard}
-                      placeholder="e.g. Male medical" />
-                    <View style={{ flexDirection: 'row', gap: 10 }}>
-                      <Btn grow label="Cancel" variant="secondary" onPress={() => setShowAdd(false)} />
-                      <Btn grow label="Add bed" loading={adding} disabled={!newLabel.trim()} onPress={addBed} />
-                    </View>
-                  </View>
-                </Card>
-              )}
-            </>
+          {due && (
+            <Notice tone="amber" icon="time-outline">
+              {mins == null
+                ? 'This has never been reported. Patients choosing an emergency hospital are being shown nothing.'
+                : `Last answered ${humanMinutes(mins)} ago. Patients and crews are deciding where to go on it.`}
+            </Notice>
           )}
+
+          {reported && (
+            <Card>
+              <StatStrip>
+                <Stat label="Free" value={freeNum as number}
+                  tone={freeNum === 0 ? 'red' : undefined} note="can take a patient" />
+                <Stat label="In use" value={occupied as number} note="occupied" />
+                <Stat label="Total" value={totalNum as number} note="emergency beds" last />
+              </StatStrip>
+            </Card>
+          )}
+
+          <SectionHead title="How many are free right now?" />
+          <Card>
+            <View style={{ padding: 14, gap: 12 }}>
+              <View style={{ flexDirection: 'row', gap: 12 }}>
+                <View style={{ flex: 1 }}>
+                  <Field label="Free now" value={free} onChangeText={setFree}
+                    keyboardType="number-pad" placeholder="e.g. 2" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Field label="Beds in total" value={total} onChangeText={setTotal}
+                    keyboardType="number-pad" placeholder="e.g. 10" />
+                </View>
+              </View>
+              <Text style={{ fontSize: 12, lineHeight: 18, color: t.q.ink60 }}>
+                Patients see this number, not a word. 2 of 10 and 200 of 1,000 are both
+                &ldquo;20% free&rdquo; — only one of them has room for the next four people.
+              </Text>
+            </View>
+          </Card>
+
+          <SectionHead title="Remind this desk every" />
+          <Card>
+            <View style={{ padding: 14, gap: 10 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {REMINDER_OPTIONS.map(o => (
+                  <Chip key={o.minutes} label={o.label} on={reminder === o.minutes}
+                    onPress={() => pickInterval(o.minutes)} />
+                ))}
+              </View>
+              <Text style={{ fontSize: 12, lineHeight: 18, color: t.q.ink60 }}>
+                The reminder cannot be switched off — choose how often it comes instead.
+                Someone in an emergency is shown this count before deciding whether to travel here.
+              </Text>
+            </View>
+          </Card>
 
           {inbound.length > 0 && (
             <>
@@ -425,39 +255,30 @@ export function BedsScreen({ navigation }: { navigation: any }) {
               </Card>
             </>
           )}
+
+          <View style={{ height: 12 }} />
+          <CardLabel>
+            The ward-by-ward bed board was removed. Only the emergency department reports bed
+            space now, and only as these two numbers.
+          </CardLabel>
         </Body>
       )}
 
       <BottomBar meta={
         <>
-          <Mono size={12} color={current?.tone === 'red' ? t.q.red : t.q.ink60} weight="700">
-            {current?.label ?? 'Not set'}
+          <Mono size={12} weight="700" color={freeNum === 0 ? t.q.red : t.q.ink60}>
+            {reported ? `${freeNum} free of ${totalNum}` : 'Not reported'}
           </Mono>
-          {tracked ? (
+          {mins != null && (
             <>
               <Text style={{ marginHorizontal: 7, color: t.q.ink60 }}>·</Text>
-              <Mono size={12}>{free} free of {beds.length}</Mono>
-            </>
-          ) : staleMins != null && (
-            <>
-              <Text style={{ marginHorizontal: 7, color: t.q.ink60 }}>·</Text>
-              <Mono size={12}>{staleMins < 60 ? `${staleMins} min ago` : `${Math.floor(staleMins / 60)} h ago`}</Mono>
+              <Mono size={12}>{humanMinutes(mins)} ago</Mono>
             </>
           )}
         </>
       }>
-        {tracked ? (
-          <Btn grow label="Add a bed" icon="add" onPress={() => setShowAdd(true)} />
-        ) : (
-          <Btn
-            grow
-            label={status ? 'Confirm it is still right' : 'Set bed space'}
-            icon="checkmark-circle-outline"
-            loading={!!saving}
-            disabled={!status}
-            onPress={() => status && publish(status)}
-          />
-        )}
+        <Btn grow label={reported ? 'Update bed space' : 'Publish bed space'}
+          icon="checkmark-circle-outline" loading={saving} onPress={publish} />
       </BottomBar>
     </Screen>
   )

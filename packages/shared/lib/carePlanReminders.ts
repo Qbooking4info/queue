@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications'
 import { Platform } from 'react-native'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { supabase } from './supabase'
 import { MEASURES, type MeasureKind } from './readings'
 import { supportsMeasure } from './carePlanColumns'
@@ -13,21 +14,97 @@ import { supportsMeasure } from './carePlanColumns'
  * schedule is rebuilt from them whenever the plans are loaded.
  */
 
-const CHANNEL = 'care-plan'
+/**
+ * How loudly a reminder arrives. The patient's choice, in Notifications.
+ *
+ * THREE CHANNELS, not one with its settings changed. Android fixes a channel's
+ * sound, vibration and importance when it is created and refuses to alter them
+ * afterwards -- only the name and description stay editable, and the user's own
+ * tweaks in Android settings always win. So a preference is expressed by
+ * scheduling onto a different channel, not by mutating one.
+ *
+ * The old single 'care-plan' channel is left behind deliberately rather than
+ * reused: anybody who already has it has a channel whose sound is 'default',
+ * and that cannot be upgraded in place. Reminders now go to one of these.
+ */
+export type ReminderAlertMode = 'ring' | 'vibrate' | 'silent'
 
-/** Android routes sound and importance through a channel, so one has to exist. */
+const CHANNELS: Record<ReminderAlertMode, string> = {
+  ring: 'care-plan-ring',
+  vibrate: 'care-plan-vibrate',
+  silent: 'care-plan-silent',
+}
+
+/** The bundled chime. Registered in app.json's expo-notifications `sounds`. */
+const CHIME = 'care_reminder.wav'
+
+const ALERT_KEY = 'queue.care.alertMode'
+
+export async function getReminderAlertMode(): Promise<ReminderAlertMode> {
+  try {
+    const v = await AsyncStorage.getItem(ALERT_KEY)
+    return v === 'vibrate' || v === 'silent' ? v : 'ring'
+  } catch {
+    return 'ring'
+  }
+}
+
+export async function setReminderAlertMode(mode: ReminderAlertMode): Promise<void> {
+  try { await AsyncStorage.setItem(ALERT_KEY, mode) } catch { /* a lost preference is not worth an error */ }
+}
+
+/**
+ * Android routes sound and importance through a channel, so they have to exist
+ * before anything is scheduled onto one.
+ *
+ * MAX rather than the HIGH this used to use. HIGH was argued for on the grounds
+ * that a reminder to take a tablet is not an emergency -- true, but the
+ * consequence was that it did not reliably appear OVER whatever the phone was
+ * showing, which is the entire point of a reminder. MAX is what produces the
+ * banner on the home screen. The ambulance alarm stays distinguishable by its
+ * own sound, its longer vibration and `bypassDnd`, which this does NOT set:
+ * Do Not Disturb is a deliberate choice by the patient and a medication
+ * reminder is not entitled to override it.
+ */
 export async function ensureCarePlanChannel() {
   if (Platform.OS !== 'android') return
-  await Notifications.setNotificationChannelAsync(CHANNEL, {
-    name: 'Care plan reminders',
-    // HIGH, not MAX: this should wake the screen and make a sound, but it is a
-    // reminder to drink water or take a tablet, not an emergency. MAX is
-    // reserved in this app for an ambulance being dispatched.
-    importance: Notifications.AndroidImportance.HIGH,
-    vibrationPattern: [0, 250, 250, 250],
-    sound: 'default',
-    showBadge: true,
-  })
+  await Promise.all([
+    Notifications.setNotificationChannelAsync(CHANNELS.ring, {
+      name: 'Care reminders (sound)',
+      description: 'Medicines, tasks and vitals, with the Queue reminder chime.',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 300, 200, 300],
+      enableVibrate: true,
+      sound: CHIME,
+      // PUBLIC so it is readable on the lock screen without unlocking, which is
+      // where a reminder is most often met. The title names the measurement,
+      // never a diagnosis, so this discloses nothing a lock screen should not
+      // carry.
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      showBadge: true,
+    }).catch(() => {}),
+    Notifications.setNotificationChannelAsync(CHANNELS.vibrate, {
+      name: 'Care reminders (vibrate only)',
+      description: 'Medicines, tasks and vitals. Vibration, no sound.',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 400, 200, 400],
+      enableVibrate: true,
+      sound: null,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      showBadge: true,
+    }).catch(() => {}),
+    Notifications.setNotificationChannelAsync(CHANNELS.silent, {
+      name: 'Care reminders (silent)',
+      description: 'Medicines, tasks and vitals. Appears quietly, no sound or vibration.',
+      // DEFAULT, not MAX: silent and still jumping over what you are doing is
+      // a contradiction. This one waits in the shade.
+      importance: Notifications.AndroidImportance.DEFAULT,
+      enableVibrate: false,
+      sound: null,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      showBadge: true,
+    }).catch(() => {}),
+  ])
 }
 
 /** Which period the count is against. 'once' is a dated one-off. */
@@ -79,8 +156,10 @@ const idFor = (s: ReminderSlot) => `careplan:${s.taskId}:${s.slot}`
 function triggerFor(
   s: ReminderSlot,
   at: { hour: number; minute: number },
+  // Passed in rather than read here: the mode is one async read per sync, and
+  // this runs once per slot.
+  channelId: string,
 ): Notifications.NotificationTriggerInput | null {
-  const channelId = CHANNEL
 
   if (s.cadence === 'weekly') {
     if (!s.dayOfWeek) return null
@@ -119,11 +198,16 @@ function triggerFor(
 export async function syncCarePlanReminders(slots: ReminderSlot[]): Promise<number> {
   const perm = await Notifications.getPermissionsAsync()
   if (!perm.granted) {
+    // Android 13+ will not show this prompt until a channel exists, so the
+    // channels are created first -- otherwise the ask silently never appears
+    // and every reminder is scheduled into a void.
+    await ensureCarePlanChannel()
     const asked = await Notifications.requestPermissionsAsync()
     if (!asked.granted) return 0
   }
 
   await ensureCarePlanChannel()
+  const mode = await getReminderAlertMode()
 
   const existing = await Notifications.getAllScheduledNotificationsAsync()
   await Promise.all(
@@ -143,7 +227,7 @@ export async function syncCarePlanReminders(slots: ReminderSlot[]): Promise<numb
     const at = parseTime(s.timeOfDay)
     if (!at) continue
     try {
-      const trigger = triggerFor(s, at)
+      const trigger = triggerFor(s, at, CHANNELS[mode])
       if (!trigger) continue
       // A measurement reminder names the measurement and asks for the number;
       // anything else names the task. Both ring on the same high-importance
@@ -159,7 +243,20 @@ export async function syncCarePlanReminders(slots: ReminderSlot[]): Promise<numb
         identifier: idFor(s),
         content: {
           ...content,
-          sound: 'default',
+          // iOS takes its sound from the content; Android from the channel, and
+          // setting it here as well would override the silent and vibrate
+          // channels the patient chose.
+          sound: Platform.OS === 'ios' ? (mode === 'ring' ? CHIME : undefined) : undefined,
+          // Android pairs this with the channel importance to decide whether to
+          // show the banner over what is on screen; iOS uses it for grouping.
+          priority: mode === 'silent'
+            ? Notifications.AndroidNotificationPriority.DEFAULT
+            : Notifications.AndroidNotificationPriority.MAX,
+          // Keeps the reminder in the shade until it is acted on, rather than
+          // vanishing on its own, so one missed at a bad moment is still there
+          // later. This is the closest Android lets a notification come to
+          // "deal with me before you carry on" without a full-screen intent.
+          sticky: mode !== 'silent',
           data: {
             type: 'care_plan', planId: s.planId, taskId: s.taskId, slot: s.slot,
             measure: s.measure ?? null,
@@ -183,6 +280,108 @@ export async function clearCarePlanReminders() {
       .filter(n => typeof n.identifier === 'string' && n.identifier.startsWith('careplan:'))
       .map(n => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
   )
+}
+
+/**
+ * Fire one reminder now, so the patient can hear what they have chosen.
+ *
+ * Worth having as a real button rather than a promise in prose: between the
+ * channel, the bundled sound file, the OS permission and Android's own
+ * per-channel overrides there are four places this can silently come out
+ * wrong, and none of them is visible from a settings row. Scheduled two
+ * seconds out rather than fired immediately, because an immediate notification
+ * while the app is foregrounded is routed through the in-app handler on some
+ * versions and the patient hears nothing -- two seconds is long enough to put
+ * the phone down and see it arrive the way a real one does.
+ *
+ * Returns null on success, or a sentence to show.
+ */
+export async function testReminderAlert(): Promise<string | null> {
+  const perm = await Notifications.getPermissionsAsync()
+  if (!perm.granted) {
+    await ensureCarePlanChannel()
+    const asked = await Notifications.requestPermissionsAsync()
+    if (!asked.granted) {
+      return 'Queue is not allowed to send you notifications. Turn them on in your phone settings and try again.'
+    }
+  }
+
+  await ensureCarePlanChannel()
+  const mode = await getReminderAlertMode()
+
+  try {
+    await Notifications.scheduleNotificationAsync({
+      identifier: 'careplan:test',
+      content: {
+        title: 'Time to check your blood pressure',
+        body: 'This is a test. A real reminder looks and sounds like this.',
+        sound: Platform.OS === 'ios' ? (mode === 'ring' ? CHIME : undefined) : undefined,
+        priority: mode === 'silent'
+          ? Notifications.AndroidNotificationPriority.DEFAULT
+          : Notifications.AndroidNotificationPriority.MAX,
+        data: { type: 'care_plan_test' },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: 2,
+        channelId: CHANNELS[mode],
+      } as Notifications.TimeIntervalTriggerInput,
+    })
+    return null
+  } catch (e) {
+    return e instanceof Error ? e.message : 'Could not send the test reminder.'
+  }
+}
+
+/**
+ * Rebuild every reminder from the patient's active plans.
+ *
+ * Needed when the alert mode changes: the choice IS which channel the
+ * reminders sit on, and the ones already queued are on the previous one. The
+ * plan screens do this as part of their own load; this is the same thing
+ * reachable from Notifications, which has no plans of its own to work from.
+ */
+export async function rescheduleFromPlans(): Promise<number> {
+  const { data: plans } = await supabase
+    .from('care_plans')
+    .select('id, tasks:care_plan_tasks(id, title, cadence, ends_on)')
+    .eq('status', 'active')
+
+  const rows = (plans ?? []) as unknown as {
+    id: string
+    tasks: { id: string; title: string; cadence: CarePlanPeriod; ends_on: string | null }[] | null
+  }[]
+
+  const byTask = new Map(rows.flatMap(p =>
+    (p.tasks ?? []).map(task => [task.id, { planId: p.id, task }])))
+  if (byTask.size === 0) {
+    await clearCarePlanReminders()
+    return 0
+  }
+
+  const times = await getTaskTimes([...byTask.keys()])
+
+  const slots: ReminderSlot[] = (times as {
+    task_id: string; slot: number; time_of_day: string; enabled: boolean
+    day_of_week: number | null; day_of_month: number | null
+  }[]).flatMap(row => {
+    const hit = byTask.get(row.task_id)
+    if (!hit) return []
+    return [{
+      taskId: row.task_id,
+      planId: hit.planId,
+      title: hit.task.title,
+      slot: row.slot,
+      timeOfDay: row.time_of_day,
+      enabled: row.enabled,
+      cadence: hit.task.cadence,
+      dayOfWeek: row.day_of_week,
+      dayOfMonth: row.day_of_month,
+      endsOn: hit.task.ends_on,
+    }]
+  })
+
+  return syncCarePlanReminders(slots)
 }
 
 // ── the patient's chosen times ────────────────────────────────────────────────

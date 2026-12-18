@@ -15,7 +15,7 @@ import {
 import { haptics } from '@queue/shared/lib/haptics'
 import {
   Screen, AppBar, Body, Card, Row, Hair, SectionHead, Stat, Btn, BottomBar,
-  Empty, IconBtn, Sheet,
+  Empty, IconBtn, Sheet, Collapse,
 } from '@queue/shared/components/q'
 import { SchedulePicker, durationLabel, type Schedule } from '@queue/shared/components/ui/SchedulePicker'
 import { ReadingEntry, emptyReading, RecordTaskSheet, type ReadingValue } from '@queue/shared/components/care'
@@ -43,6 +43,15 @@ interface Props { navigation: any }
 // Plans); the patient ticks tasks here. Each tick is one care_plan_task_logs row
 // (RLS: own active plans, today or yesterday, within the plan's dates), timed by
 // the server. Caretakers see the plans of whoever they're managing.
+
+/**
+ * The groups, in order. Hospital plans first: they are the ones somebody else
+ * is waiting on, and a patient's own goal is theirs to keep at their own pace.
+ */
+const PLAN_GROUPS = [
+  ['clinical', 'From your hospital'],
+  ['self',     'Your own goals'],
+] as const
 
 type Cadence = CarePlanPeriod
 interface Task { id: string; title: string; cadence: Cadence; due_on: string | null; sort_order: number; times_per_period: number; ends_on: string | null; measure: MeasureKind | null }
@@ -97,6 +106,16 @@ export function CarePlansScreen({ navigation }: Props) {
   const [times, setTimes] = useState<TaskTime[]>([])
   const [editing, setEditing] = useState<Task | null>(null)
   const [adding, setAdding] = useState(false)
+  /**
+   * Which plan is unfolded. One at a time: the point of folding is that the
+   * tasks of the plan being worked on are on screen without the others pushing
+   * them off it, and every plan open is the layout this replaced.
+   *
+   * Null until the plans load, then the first one -- a patient with a single
+   * plan should never have to open it, and a patient with three opens the top
+   * one, which is the hospital plan.
+   */
+  const [openPlan, setOpenPlan] = useState<string | null>(null)
   /**
    * The plan whose "Record something" sheet is open.
    *
@@ -169,6 +188,10 @@ export function CarePlansScreen({ navigation }: Props) {
     setLoadError(null)
     const ps = ((data ?? []) as any[]).map(p => ({ ...p, tasks: (p.tasks ?? []).sort((a: Task, b: Task) => a.sort_order - b.sort_order) })) as Plan[]
     setPlans(ps)
+    // Open the first plan, and keep whichever one was open across a refresh --
+    // a pull-to-refresh that folded the plan the patient was ticking would
+    // throw away their place on the screen.
+    setOpenPlan(cur => (cur && ps.some(p => p.id === cur) ? cur : ps[0]?.id ?? null))
     if (ps.length) {
       const { data: l } = await supabase.from('care_plan_task_logs').select('id, task_id, plan_id, done_on, slot')
         .in('plan_id', ps.map(p => p.id)).gte('done_on', since)
@@ -321,7 +344,18 @@ export function CarePlansScreen({ navigation }: Props) {
               />
             )}
           </Card>
-        ) : plans.map(p => {
+        ) : PLAN_GROUPS.map(([source, heading]) => {
+          const group = plans.filter(p => p.source === source)
+          if (group.length === 0) return null
+          return (
+            <View key={source}>
+              {/* One heading per group, not per plan. With two hospital plans
+                  the old layout printed "From your hospital" twice, which read
+                  as two separate sections rather than two plans from the same
+                  place -- and a patient on three plans scrolled past the same
+                  heading three times before reaching today's tasks. */}
+              <SectionHead calm title={heading} meta={group.length > 1 ? String(group.length) : undefined} />
+              {group.map(p => {
           const pct = planProgress(p.tasks, logs, P, p.starts_on)
           const due = dueTasks(p.tasks, today)
           const { due: dueToday, done: doneToday } = todayProgress(p.tasks, logs, P)
@@ -333,12 +367,21 @@ export function CarePlansScreen({ navigation }: Props) {
 
           return (
             <View key={p.id}>
-              <SectionHead title={p.source === 'self' ? 'Your own goals' : 'From your hospital'} />
+              {/* Each plan folds. A patient on a blood-pressure plan, a
+                  diabetes plan and two goals of their own had four plan cards,
+                  four stat strips and four task lists stacked down one screen,
+                  and the thing they opened the screen to do -- tick today's
+                  tasks -- was below all of it. The count stays in the heading
+                  of a closed one, so a fold never hides whether anything is
+                  outstanding. */}
+              <Collapse
+                calm
+                title={p.title}
+                meta={dueToday > 0 ? `${doneToday}/${dueToday} today` : undefined}
+                open={openPlan === p.id}
+                onToggle={() => { haptics.tap(); setOpenPlan(cur => (cur === p.id ? null : p.id)) }}>
               <Card>
                 <View style={{ padding: 14, gap: 6 }}>
-                  <Text style={{ fontSize: 17, fontWeight: '800', letterSpacing: -0.3, color: t.q.ink }}>
-                    {p.title}
-                  </Text>
                   <Text style={{ fontSize: 12.5, lineHeight: 18, color: t.q.ink60 }}>
                     {[p.condition, p.doctor?.full_name, p.hospital?.name].filter(Boolean).join(' · ')
                       || 'A goal you set yourself'}
@@ -491,6 +534,10 @@ export function CarePlansScreen({ navigation }: Props) {
                   )
                 })}
               </Card>
+              </Collapse>
+            </View>
+          )
+              })}
             </View>
           )
         })}

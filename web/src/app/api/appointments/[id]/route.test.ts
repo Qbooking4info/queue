@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest } from 'next/server'
 
+// server-only throws when imported outside a React Server Component, so the
+// admin client this route pulls in makes the whole file fail to import.
+// Same one-liner every other route test here uses.
+vi.mock('server-only', () => ({}))
+
 const callerMock = { current: { role: 'doctor', hospitalId: 'HOSP', doctorId: 'DOC_B' } as Record<string, unknown> }
 vi.mock('@/lib/supabase/auth-server', () => ({
   requireRole: () => Promise.resolve({ caller: callerMock.current }),

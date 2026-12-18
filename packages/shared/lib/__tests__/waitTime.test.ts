@@ -1,5 +1,6 @@
 import {
   formatWait, formatQueueStanding, isWaitStale, formatAsOf, WAIT_STALE_AFTER_MS,
+  formatUnassignedStanding, formatDoctorsAvailable,
 } from '../waitTime'
 
 describe('formatWait', () => {
@@ -68,5 +69,32 @@ describe('staleness', () => {
   it('stamps the time the figures were true', () => {
     expect(formatAsOf('2026-10-31T11:42:00Z')).toMatch(/^as of \d{2}:\d{2}$/)
     expect(formatAsOf(null)).toBeNull()
+  })
+})
+
+describe('formatUnassignedStanding', () => {
+  it('gives the range the user described: 10, 15 and 20 patients -> 11 to 21', () => {
+    expect(formatUnassignedStanding(11, 21, 3)).toBe('Between 11 and 21 in the queue')
+  })
+
+  it('collapses to one number when every doctor holds the same load', () => {
+    expect(formatUnassignedStanding(11, 11, 3)).toBe('About 11 in the queue')
+  })
+
+  it('says nothing when there is no doctor to reason about', () => {
+    expect(formatUnassignedStanding(null, null, 0)).toBeNull()
+    expect(formatUnassignedStanding(1, 1, 0)).toBeNull()
+  })
+})
+
+describe('formatDoctorsAvailable', () => {
+  it('explains why the answer is a range', () => {
+    expect(formatDoctorsAvailable(3)).toBe('Across the 3 doctors on duty')
+    expect(formatDoctorsAvailable(1)).toBe('Across the 1 doctor on duty')
+  })
+
+  it('is silent when nobody is on duty', () => {
+    expect(formatDoctorsAvailable(0)).toBeNull()
+    expect(formatDoctorsAvailable(null)).toBeNull()
   })
 })

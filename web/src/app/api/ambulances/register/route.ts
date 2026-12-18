@@ -84,7 +84,14 @@ async function handlePOST(req: NextRequest) {
     if (!profile) {
       const { data: np, error: pErr } = await db
         .from('users')
-        .insert({ auth_id: user.id, full_name: user.user_metadata?.full_name ?? 'Operator', email: user.email ?? '' } as never)
+        .insert({
+          auth_id: user.id, full_name: user.user_metadata?.full_name ?? 'Operator', email: user.email ?? '',
+          // The three name parts the app collected at sign-up (20261218000001).
+          // Trimmed to NULL when absent: the column CHECK wants at least one char.
+          first_name:  (user.user_metadata?.first_name  as string | undefined)?.trim() || null,
+          middle_name: (user.user_metadata?.middle_name as string | undefined)?.trim() || null,
+          last_name:   (user.user_metadata?.last_name   as string | undefined)?.trim() || null,
+        } as never)
         .select('id').single()
       if (pErr) return Errors.internal(pErr.message)
       profile = np

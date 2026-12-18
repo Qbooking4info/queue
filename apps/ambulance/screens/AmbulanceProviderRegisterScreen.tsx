@@ -8,6 +8,7 @@ import { haptics } from '@queue/shared/lib/haptics'
 import { PasswordInput } from '@queue/shared/components/ui/PasswordField'
 import {
   Screen, AppBar, Body, Card, CardLabel, Field, Btn, BottomBar, Notice,
+  NameFields, EMPTY_NAME, composeName, nameProblem, type PersonName,
 } from '@queue/shared/components/q'
 
 interface Props { navigation: any }
@@ -24,7 +25,7 @@ export function AmbulanceProviderRegisterScreen({ navigation }: Props) {
   const { theme: t } = useTheme()
   const { setPendingAmbulanceProviderOnboarding } = useAuth()
 
-  const [fullName, setFullName] = useState('')
+  const [name, setName] = useState<PersonName>(EMPTY_NAME)
   const [email,    setEmail]    = useState('')
   const [password, setPassword] = useState('')
 
@@ -32,7 +33,8 @@ export function AmbulanceProviderRegisterScreen({ navigation }: Props) {
   const [error,   setError]   = useState('')
 
   function validate() {
-    if (!fullName.trim())    { setError('Enter your full name.'); return false }
+    const badName = nameProblem(name)
+    if (badName) { setError(badName); return false }
     if (!email.trim())       { setError('Enter a work email.'); return false }
     if (password.length < 8) { setError('Password must be at least 8 characters.'); return false }
     return true
@@ -50,7 +52,10 @@ export function AmbulanceProviderRegisterScreen({ navigation }: Props) {
       const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
         password,
-        options: { data: { full_name: fullName.trim(), registered_via: REGISTERED_VIA_AMBULANCE_PROVIDER } },
+        options: { data: {
+          full_name: composeName(name), registered_via: REGISTERED_VIA_AMBULANCE_PROVIDER,
+          first_name: name.first.trim(), middle_name: name.middle.trim(), last_name: name.last.trim(),
+        } },
       })
       if (signUpErr) throw new Error(signUpErr.message)
       if (!signUpData.session) throw new Error('Account created — please check your email to confirm, then sign in.')
@@ -86,8 +91,7 @@ export function AmbulanceProviderRegisterScreen({ navigation }: Props) {
 
           <Card style={{ marginTop: 12 }}>
             <View style={{ padding: 14, gap: 14 }}>
-              <Field label="Full name" value={fullName} onChangeText={setFullName}
-                placeholder="e.g. Funmi Adebayo" autoCapitalize="words" autoCorrect={false} />
+              <NameFields value={name} onChange={setName} />
               <Field label="Work email" value={email} onChangeText={setEmail}
                 placeholder="you@service.com" keyboardType="email-address"
                 autoCapitalize="none" autoCorrect={false} />

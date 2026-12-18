@@ -7,7 +7,7 @@ import { signInWithGoogle } from '@queue/shared/lib/googleAuth'
 import { haptics } from '@queue/shared/lib/haptics'
 import {
   Screen, AppBar, Body, Card, Row, SectionHead, Field, Chip, Notice, Btn,
-  BottomBar, MONO,
+  BottomBar, MONO, NameFields, EMPTY_NAME, composeName, nameProblem, type PersonName,
 } from '@queue/shared/components/q'
 import { useAuth }  from '@queue/shared/contexts/AuthContext'
 import { linkDependent } from '@queue/shared/lib/api'
@@ -41,7 +41,7 @@ const CARETAKER_RECOMMENDED_BELOW_AGE = 16
 export function RegisterScreen({ navigation }: Props) {
   const { theme: t }              = useTheme()
   const { signUp }                = useAuth()
-  const [fullName, setFullName]   = useState('')
+  const [name, setName] = useState<PersonName>(EMPTY_NAME)
   const [profile,  setProfile]    = useState<ProfileValues>(EMPTY_PROFILE)
   const dob = profile.dob
   const [phone,    setPhone]      = useState('')
@@ -69,7 +69,8 @@ export function RegisterScreen({ navigation }: Props) {
   }, [isMinor])
 
   async function handleRegister() {
-    if (!fullName.trim()) { setError('Enter your full name.'); return }
+    const badName = nameProblem(name)
+    if (badName) { setError(badName); return }
     const missing = profileProblem(profile)
     if (missing)           { setError(missing); return }
     if (!phone.trim())    { setError('Enter your phone number.'); return }
@@ -80,9 +81,10 @@ export function RegisterScreen({ navigation }: Props) {
     if (!agreed)          { setError('Please agree to the Terms of Service and Privacy Policy.'); return }
     if (caretakerCode.trim() && !caretakerRel) { setError('Select your relationship to your caretaker.'); return }
     setBusy(true); setError('')
-    const err = await signUp(email.trim().toLowerCase(), pass, fullName.trim(), phone.trim(), dob, undefined,
+    const err = await signUp(email.trim().toLowerCase(), pass, composeName(name), phone.trim(), dob, undefined,
       { referralCode: referral ? cleanReferral(referral) : undefined, acceptedTermsAt: new Date().toISOString(),
-        title: profile.title, gender: profile.gender, country: profile.country, state: profile.state.trim() })
+        title: profile.title, gender: profile.gender, country: profile.country, state: profile.state.trim(),
+        name })
     if (err) { setBusy(false); setError(err); return }
 
     // Best-effort: the account is already created either way -- a bad caretaker
@@ -115,14 +117,7 @@ export function RegisterScreen({ navigation }: Props) {
           </View>
 
           <View style={{ paddingHorizontal: 16, gap: 14 }}>
-            <Field
-              label="Full name"
-              value={fullName}
-              onChangeText={setFullName}
-              placeholder="Adaeze Okonkwo"
-              autoCapitalize="words"
-              autoCorrect={false}
-            />
+            <NameFields value={name} onChange={setName} />
 
             <ProfileFields value={profile} onChange={setProfile} />
 

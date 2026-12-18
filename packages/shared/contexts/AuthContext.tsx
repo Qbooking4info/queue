@@ -89,6 +89,9 @@ export interface CrewProfile {
 export interface SignUpExtra {
   referralCode?: string; acceptedTermsAt?: string
   title?: string; gender?: string; country?: string; state?: string
+  // The three parts behind `fullName`, collected by <NameFields>. Optional
+  // because full_name remains the one required name -- see 20261218000001.
+  name?: { first: string; middle: string; last: string }
 }
 
 interface AuthState {
@@ -465,6 +468,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Same place for the referral code and when the terms were accepted.
       options: { data: {
         full_name: fullName,
+        ...(extra?.name ? {
+          first_name:  extra.name.first.trim(),
+          middle_name: extra.name.middle.trim(),
+          last_name:   extra.name.last.trim(),
+        } : {}),
         ...(registeredVia ? { registered_via: registeredVia } : {}),
         ...(extra?.referralCode ? { referral_code: extra.referralCode } : {}),
         ...(extra?.acceptedTermsAt ? { accepted_terms_at: extra.acceptedTermsAt } : {}),
@@ -483,6 +491,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         auth_id:   data.user.id,
         email,
         full_name: fullName,
+        // Structured name alongside the composed one. Empty middle name goes in
+        // as NULL, not '': the column's CHECK requires at least one character.
+        ...(extra?.name ? {
+          first_name:  extra.name.first.trim()  || null,
+          middle_name: extra.name.middle.trim() || null,
+          last_name:   extra.name.last.trim()   || null,
+        } : {}),
         phone,
         // Doctors sign up without a date of birth; '' is not a valid date literal, so
         // an empty value has to go in as NULL rather than being passed straight through.

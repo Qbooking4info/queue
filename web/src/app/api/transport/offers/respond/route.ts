@@ -3,6 +3,25 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { Errors } from '@/lib/api-error'
 import { runDispatchRound } from '@/lib/dispatch/engine'
 import { isOnShiftCrew } from '@/lib/dispatch/crew-identity'
+import { AUTH_CORS_HEADERS, corsOptions } from '@/lib/cors'
+
+// Called cross-origin by the Expo apps, which authenticate with a Bearer token.
+// An Authorization header is not CORS-safelisted, so even a GET is preflighted,
+// and a preflight answered without the Allow-* headers kills the real request
+// before it is sent -- the app sees a bare "Failed to fetch" with no status and
+// the server logs nothing. Same pattern as /api/ambulances.
+export async function OPTIONS() {
+  return corsOptions()
+}
+
+function withCors(res: NextResponse) {
+  for (const [k, v] of Object.entries(AUTH_CORS_HEADERS)) res.headers.set(k, v)
+  return res
+}
+
+export async function POST(req: NextRequest) {
+  return withCors(await handlePOST(req))
+}
 
 /**
  * POST /api/transport/offers/respond   { offerId, action: 'accept' | 'decline', reason? }
@@ -11,7 +30,7 @@ import { isOnShiftCrew } from '@/lib/dispatch/crew-identity'
  * broadcast race inside a single transaction. Losing a race is a normal
  * outcome, not an error — the crew sees "already covered", HTTP 200.
  */
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const db = createAdminClient()
 
   const authHeader = req.headers.get('authorization')

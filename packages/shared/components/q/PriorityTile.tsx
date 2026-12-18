@@ -39,14 +39,14 @@
  */
 import { Children, useRef, useState, type ReactNode } from 'react'
 import {
-  View, Pressable, ScrollView,
+  View, Pressable, ScrollView, Animated,
   type StyleProp, type ViewStyle,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { Text } from '../ui/Typography'
 import { useTheme } from '../../contexts/ThemeContext'
 import { priorityTile, type PriorityTokens } from '../../theme/queueTokens'
-import { MONO, NUMS } from './kit'
+import { mono, NUMS } from './kit'
 
 /** The tile's own inverted palette, chosen by which half of the pair we are on. */
 export function usePriorityTokens(): PriorityTokens {
@@ -128,7 +128,7 @@ export function PriorityTile({
           {label}
         </Text>
         {!!badge && (
-          <Text style={[{ fontSize: 11, fontWeight: '700', color: p.ink60, fontFamily: MONO }, NUMS]}>
+          <Text style={[{ fontSize: 11, color: p.ink60 }, mono('700'), NUMS]}>
             {badge}
           </Text>
         )}
@@ -165,7 +165,7 @@ export function PriorityTile({
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
           {chips.map((c, i) => (
             <Text key={i} style={[{
-              fontSize: 12.5, fontWeight: '600', fontFamily: MONO,
+              ...mono('600'), fontSize: 12.5,
               color: i === 0 ? p.ink : p.ink60,
             }, NUMS]}>
               {c}
@@ -294,10 +294,15 @@ export function PriorityTile({
  * width, which is what the patient would be looking at anyway -- so there is no
  * flash of a half-laid-out row.
  *
- * Pages are stretched to the tallest of them by the horizontal ScrollView's
- * default cross-axis stretch, which is why PriorityTile carries `flex: 1`:
- * without it the teal ground would stop short on the shorter page and the
- * carousel would look broken mid-swipe.
+ * Height follows the page you are on. The first version let the horizontal
+ * ScrollView stretch every page to the tallest of them, which is why
+ * PriorityTile carries `flex: 1`. That kept the teal ground whole mid-swipe but
+ * left the short page -- "Your next step", a title and one button -- sitting in
+ * a tall slab of empty teal sized for the care plan behind it. So each page is
+ * measured at its natural height and the container's height is interpolated
+ * from the scroll offset, so it is exactly right at every point in the gesture
+ * -- the taller page is never clipped on the way in, the shorter one never
+ * leaves a gap on the way out, and no page is padded out to another's size.
  */
 export function PriorityCarousel({ children, label = 'What you are in the middle of' }: {
   children: ReactNode
@@ -308,18 +313,36 @@ export function PriorityCarousel({ children, label = 'What you are in the middle
   const pages = Children.toArray(children).filter(Boolean)
   const [w, setW] = useState(0)
   const [at, setAt] = useState(0)
+  const [pageH, setPageH] = useState<Record<number, number>>({})
   const ref = useRef<ScrollView>(null)
+  const x = useRef(new Animated.Value(0)).current
+
+  const index = Math.min(at, Math.max(0, pages.length - 1))
+
+  // Height is driven by the scroll offset rather than by the page that has
+  // landed: interpolating between the measured heights means the container is
+  // the right size at every point in the gesture, so the taller page is never
+  // clipped on the way in and the shorter one never leaves a gap on the way
+  // out. Height cannot run on the native driver, hence useNativeDriver: false.
+  const heights = pages.map((_, i) => pageH[i])
+  const allMeasured = w > 0 && heights.every(n => typeof n === 'number' && n > 0)
+  const height = allMeasured
+    ? x.interpolate({
+        inputRange: pages.map((_, i) => i * w),
+        outputRange: heights as number[],
+        extrapolate: 'clamp',
+      })
+    : undefined
 
   if (pages.length === 0) return null
   if (pages.length === 1) return <View style={{ paddingHorizontal: 16 }}>{pages[0]}</View>
-
-  const index = Math.min(at, pages.length - 1)
 
   return (
     <View onLayout={e => setW(Math.round(e.nativeEvent.layout.width))}>
       {w === 0 ? (
         <View style={{ paddingHorizontal: 16 }}>{pages[0]}</View>
       ) : (
+        <Animated.View style={height ? { height } : undefined}>
         <ScrollView
           ref={ref}
           horizontal
@@ -329,6 +352,8 @@ export function PriorityCarousel({ children, label = 'What you are in the middle
           // than a native pager.
           snapToInterval={w}
           snapToAlignment="start"
+          contentContainerStyle={{ alignItems: 'flex-start' }}
+          onScroll={Animated.event([{ nativeEvent: { contentOffset: { x } } }], { useNativeDriver: false })}
           disableIntervalMomentum
           decelerationRate="fast"
           showsHorizontalScrollIndicator={false}
@@ -340,9 +365,24 @@ export function PriorityCarousel({ children, label = 'What you are in the middle
           scrollEventThrottle={16}
           accessibilityLabel={label}>
           {pages.map((page, i) => (
-            <View key={i} style={{ width: w, paddingHorizontal: 16 }}>{page}</View>
+            <View
+              key={i}
+              style={{ width: w, paddingHorizontal: 16 }}
+              onLayout={e => {
+                // Natural height of this page, rounded so a sub-pixel layout
+                // does not thrash state. `alignItems: 'flex-start'` on the
+                // content container is what keeps this honest: without it the
+                // ScrollView stretches every page to the tallest, each page
+                // measures that height instead of its own, and the gap this
+                // whole mechanism exists to remove comes straight back.
+                const next = Math.round(e.nativeEvent.layout.height)
+                setPageH(prev => (prev[i] === next || next === 0 ? prev : { ...prev, [i]: next }))
+              }}>
+              {page}
+            </View>
           ))}
         </ScrollView>
+        </Animated.View>
       )}
 
       {/* Only once the width is known. Before that there is no scroller to

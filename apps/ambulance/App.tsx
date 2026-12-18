@@ -10,7 +10,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { View, ActivityIndicator } from 'react-native'
 
-import { ThemeProvider, useTheme, V4_PALETTES } from '@queue/shared/contexts/ThemeContext'
+import { ThemeProvider, useTheme } from '@queue/shared/contexts/ThemeContext'
 import { DutyBar } from './components/DutyBar'
 import { useQueueFonts } from '@queue/shared/hooks/useQueueFonts'
 import { AppLoading } from '@queue/shared/components/ui/AppLoading'
@@ -253,7 +253,7 @@ function App() {
   // up and reads as a crash.
   if (!fontsReady) return <AppLoading />
   return (
-    <ThemeProvider palettes={V4_PALETTES} defaultMode="dark" dutyPalettes>
+    <ThemeProvider app="ambulance" defaultMode="dark" dutyPalettes>
       <AlertProvider>
         <AuthProvider>
           <LocationProvider>

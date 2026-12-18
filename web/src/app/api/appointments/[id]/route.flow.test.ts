@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest } from 'next/server'
 
+// server-only throws when imported outside a React Server Component, so the
+// admin client this route pulls in makes the whole file fail to import.
+// Same one-liner every other route test here uses.
+vi.mock('server-only', () => ({}))
+
 // Regression tests for the 2026-10-27 appointment-flow review. Each one fails
 // against the code as it was before that review.
 

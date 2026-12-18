@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { View, Pressable, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native'
 import { Text } from '@queue/shared/components/ui/Typography'
 import { Ionicons } from '@expo/vector-icons'
@@ -8,7 +8,7 @@ import {
   Notice, Btn, BottomBar, Empty, Mono,
 } from '@queue/shared/components/q'
 import { useAuth }  from '@queue/shared/contexts/AuthContext'
-import { useLocation } from '@queue/shared/contexts/LocationContext'
+import { useLocation, distanceKm } from '@queue/shared/contexts/LocationContext'
 import { getHospitals, createHospitalAppointment, addNotification, getHospitalHours, isOpenNow, getClinicsForHospital, getLinkedDependents, findEmergencyClinic, type LinkedDependent } from '@queue/shared/lib/api'
 import { requestAmbulance, triageForSymptom } from '@queue/shared/lib/ambulance-api'
 import { getFreshFix } from '@queue/shared/lib/fresh-location'
@@ -17,6 +17,7 @@ import { emergencyPremium, totalBookingFee, EMERGENCY_FEE_MULTIPLIER } from '@qu
 import { FallbackPanel } from '@queue/shared/components/emergency/FallbackPanel'
 import { NearbyAmbulances } from '@queue/shared/components/emergency/NearbyAmbulances'
 import type { DisplayHospital } from '@queue/shared/components/hospital/HospitalCard'
+import { rankEmergencyHospitals, bedLabel, bedCounts } from '@queue/shared/lib/emergencyRanking'
 
 interface Props { navigation: any }
 
@@ -37,8 +38,11 @@ function fmtLocalDate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-// null/'unknown' means the hospital hasn't reported bed space yet — no badge shown
-// rather than implying a status nobody actually confirmed.
+// Fallback wording only. Where the hospital has reported counts, the list shows the
+// number ("2 of 10 beds free") instead -- "limited" is 3 beds at a 10-bed clinic and
+// 300 at a 1000-bed one, and someone deciding whether to travel needs the number.
+// null/'unknown' means nothing reported yet — no badge shown rather than implying a
+// status nobody actually confirmed.
 const BED_SPACE_META: Partial<Record<string, { icon: 'checkmark-circle-outline' | 'alert-circle-outline' | 'close-circle-outline'; label: string; color: string }>> = {
   enough:       { icon: 'checkmark-circle-outline', label: 'Bed space: Enough',       color: '#00C265' },
   limited:      { icon: 'alert-circle-outline',      label: 'Bed space: Limited',      color: '#FFB547' },
@@ -91,10 +95,15 @@ function BedSpaceAck({ selectedHospital, needsAck, acked, onToggle, t }: {
 }) {
   if (!selectedHospital || !needsAck) return null
   const isNone = selectedHospital.bed_space_status === 'none'
+  const counts = bedCounts(selectedHospital)
   return (
     <>
       <Notice tone="red" icon="warning-outline">
-        {isNone ? 'No bed space right now. ' : 'Very limited bed space right now. '}
+        {counts
+          ? (counts.free === 0
+              ? `No beds free of ${counts.total}. `
+              : `Only ${counts.free} of ${counts.total} beds free. `)
+          : isNone ? 'No bed space right now. ' : 'Very limited bed space right now. '}
         {selectedHospital.name} cannot guarantee a bed on arrival. Other emergencies who arrive first,
         especially more urgent ones, are seen first. First aid may still be given as capacity allows.
       </Notice>
@@ -167,6 +176,23 @@ export function EmergencyBookingScreen({ navigation }: Props) {
   }, [])
 
   useEffect(() => { loadHospitals() }, [loadHospitals])
+
+  // Asked for on arrival, not only when the ambulance option is picked: proximity is
+  // half the emergency ranking below, and a patient who never taps "ambulance" still
+  // needs the nearest hospital that can actually admit them at the top of the list.
+  // Declining is fine -- ranking then falls back to bed space alone.
+  useEffect(() => { if (!coords) requestLocation() }, [])
+
+  // Proximity AND bed space. A hospital 500 m away with a full emergency ward is the
+  // wrong answer: the patient arrives, is not admitted, and has lost the time. Nothing
+  // is hidden -- a full hospital is still selectable, behind the acknowledgement below.
+  const rankedHospitals = useMemo(
+    () => rankEmergencyHospitals(hospitals, h =>
+      coords && h.latitude != null && h.longitude != null
+        ? distanceKm(coords, { latitude: h.latitude, longitude: h.longitude })
+        : null),
+    [hospitals, coords?.latitude, coords?.longitude],
+  )
 
   // Load linked (real-account) dependents when the user selects "A dependent".
   // Ambulance dispatch for a dependent isn't migrated to the new linked-account
@@ -470,7 +496,7 @@ export function EmergencyBookingScreen({ navigation }: Props) {
                   <ActivityIndicator color={t.q.red} style={{ marginTop: 8 }} />
                 ) : (
                   <Card>
-                    {hospitals.map((h, i) => (
+                    {rankedHospitals.map((h, i) => (
                       <View key={String(h.id)}>
                         {i > 0 && <Hair />}
                         <Row
@@ -478,7 +504,8 @@ export function EmergencyBookingScreen({ navigation }: Props) {
                           iconTone={selectedHospital?.id === h.id ? 'red' : 'neutral'}
                           tint={selectedHospital?.id === h.id}
                           title={h.name}
-                          sub={h.specialty}
+                          sub={[h.specialty, h._km != null ? `${h._km.toFixed(1)} km` : null, bedLabel(h)]
+                            .filter(Boolean).join(' · ')}
                           right={selectedHospital?.id === h.id ? <Mono size={11} color={t.q.red}>SELECTED</Mono> : undefined}
                           onPress={() => setSelectedHospital(selectedHospital?.id === h.id ? null : h)}
                         />
@@ -493,13 +520,14 @@ export function EmergencyBookingScreen({ navigation }: Props) {
               <>
                 <SectionHead title="Select a hospital" />
                 <Notice tone="amber">
-                  Bed space shown is not guaranteed by the time you arrive — other emergencies, especially
+                  Ordered by how close each hospital is and how many emergency beds it has free.
+                  Bed space is not guaranteed by the time you arrive — other emergencies, especially
                   more urgent ones, are seen first. First aid may still be given as capacity allows.
                 </Notice>
 
                 {loadingHospitals ? (
                   <ActivityIndicator color={t.q.red} style={{ marginTop: 20 }} />
-                ) : hospitals.length === 0 ? (
+                ) : rankedHospitals.length === 0 ? (
                   <Card>
                     <Empty
                       icon="alert-circle-outline"
@@ -509,8 +537,13 @@ export function EmergencyBookingScreen({ navigation }: Props) {
                   </Card>
                 ) : (
                   <Card>
-                    {hospitals.map((h, i) => {
+                    {rankedHospitals.map((h, i) => {
+                      const counts = bedCounts(h)
                       const bed = BED_SPACE_META[h.bed_space_status ?? '']
+                      // The count where it was reported; the old word only as a fallback.
+                      const pill = counts
+                        ? (counts.free === 0 ? 'No beds' : `${counts.free} of ${counts.total} beds`)
+                        : bed?.label.replace('Bed space: ', 'Beds: ')
                       return (
                         <View key={String(h.id)}>
                           {i > 0 && <Hair />}
@@ -519,9 +552,12 @@ export function EmergencyBookingScreen({ navigation }: Props) {
                             iconTone={selectedHospital?.id === h.id ? 'red' : 'neutral'}
                             tint={selectedHospital?.id === h.id}
                             title={h.name}
-                            sub={[h.specialty, h.distance].filter(Boolean).join(' · ')}
-                            pill={bed?.label.replace('Bed space: ', 'Beds: ')}
-                            pillTone={h.bed_space_status === 'none' ? 'red'
+                            sub={[h.specialty, h._km != null ? `${h._km.toFixed(1)} km away` : h.distance]
+                              .filter(Boolean).join(' · ')}
+                            pill={pill}
+                            pillTone={counts
+                              ? (counts.free === 0 ? 'red' : counts.free / counts.total >= 0.30 ? 'green' : 'amber')
+                              : h.bed_space_status === 'none' ? 'red'
                               : h.bed_space_status === 'enough' ? 'green' : 'amber'}
                             onPress={() => setSelectedHospital(h)}
                           />

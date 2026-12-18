@@ -13,7 +13,7 @@ import { supabase } from '@queue/shared/lib/supabase'
 import { toDisplayHospital } from '@queue/shared/lib/adapters'
 import { haptics } from '@queue/shared/lib/haptics'
 import { readCache, writeCache } from '@queue/shared/lib/cache'
-import { formatWait, isWaitStale, formatQueueStanding } from '@queue/shared/lib/waitTime'
+import { formatWait, isWaitStale, formatQueueStanding, formatUnassignedStanding } from '@queue/shared/lib/waitTime'
 import { todayLocalDate } from '@queue/shared/lib/format'
 import { isAwaitingDecision } from '@queue/shared/lib/approval'
 import { appointmentPill } from '@queue/shared/lib/appointmentPill'
@@ -95,6 +95,11 @@ export function HomeScreen({ navigation }: Props) {
   // patient's whole queue status, so it reads every figure the Live queue
   // screen reads rather than two of them.
   const [nowServing, setNowServing] = useState<number | null>(null)
+  // No doctor assigned yet: the tile shows the range instead of one number.
+  const [unassigned, setUnassigned] = useState(false)
+  const [minPosition, setMinPosition] = useState<number | null>(null)
+  const [maxPosition, setMaxPosition] = useState<number | null>(null)
+  const [doctorsAvailable, setDoctorsAvailable] = useState<number | null>(null)
   const [emergencies, setEmergencies] = useState<number | null>(null)
   const [asOf, setAsOf] = useState<string | null>(null)
   const [carePlan, setCarePlan] = useState<CarePlanSummary | null>(null)
@@ -192,6 +197,8 @@ export function HomeScreen({ navigation }: Props) {
           setAhead(b.aheadOfYou); setWait(b.estimatedWait)
           setNowServing(b.nowServing)
           setEmergencies(b.emergenciesAhead); setAsOf(b.asOf)
+          setUnassigned(b.unassigned); setMinPosition(b.minPosition)
+          setMaxPosition(b.maxPosition); setDoctorsAvailable(b.doctorsAvailable)
         }
       } else {
         setAhead(null); setWait(null)
@@ -259,7 +266,15 @@ export function HomeScreen({ navigation }: Props) {
   // The queue in words, which is where the explanation for a number that moved
   // belongs: a bare position is the thing that makes a legitimate reorder look
   // like a purchased jump.
-  const standing = formatQueueStanding(ahead, emergencies)
+  const standing = unassigned
+    ? (formatUnassignedStanding(minPosition, maxPosition, doctorsAvailable)
+        ?? 'Waiting for a doctor to be assigned')
+    : formatQueueStanding(ahead, emergencies)
+
+  // "11–21" for the hero figure while no doctor is assigned.
+  const positionRange = unassigned && minPosition != null && maxPosition != null
+    ? (minPosition === maxPosition ? String(minPosition) : `${minPosition}–${maxPosition}`)
+    : null
 
   /**
    * The line beside the two numbers in the queue strip.
@@ -417,9 +432,10 @@ export function HomeScreen({ navigation }: Props) {
                    printing a number that no longer means anything. */
                 figures={inQueue && !withDoctor && !virtual
                   ? [
-                      { label: 'You are', value: visit.queue_position ?? '—', hero: true },
+                      { label: unassigned && positionRange ? 'You will be' : 'You are',
+                        value: visit.queue_position ?? positionRange ?? '—', hero: true },
                       { label: 'Now serving', value: nowServing ?? '—', accent: true,
-                        note: 'someone else' },
+                        note: unassigned ? 'no doctor assigned yet' : 'someone else' },
                     ]
                   : undefined}
                 note={inQueue && (withDoctor || virtual) ? queueNote : (!inQueue ? upcomingNote : stripNote)}

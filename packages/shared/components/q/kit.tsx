@@ -18,11 +18,13 @@
  *  - Press feedback is scale 0.97 and nothing else. Rows a patient taps 40+
  *    times in a sitting get no transition at all.
  */
-import { Children, forwardRef, type ReactNode } from 'react'
+import { Children, forwardRef, useState, type ReactNode } from 'react'
 import {
   View, Pressable, ScrollView, StyleSheet, Platform, ActivityIndicator, Modal,
+  useWindowDimensions,
   type ViewStyle, type TextStyle, type StyleProp,
 } from 'react-native'
+import { useKeyboardHeight } from '../../lib/useKeyboardHeight'
 import { Ionicons } from '@expo/vector-icons'
 import { Text, TextInput } from '../ui/Typography'
 import { useTheme } from '../../contexts/ThemeContext'
@@ -31,18 +33,52 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 // ── type ──────────────────────────────────────────────────────────────────────
 
 /**
- * The handoff asks for JetBrains Mono. It is not in the bundle yet
- * (@expo-google-fonts/jetbrains-mono is not installed), so this falls back to
- * each platform's own mono face. The shapes differ but the one property that
- * matters -- fixed advance width, so a changing digit does not move its
- * neighbours -- holds on all three.
+ * JetBrains Mono -- the handoff's figure face, for every number the eye has to
+ * compare down a column: queue positions, wait times, bed counts, prices,
+ * reference codes, timestamps.
+ *
+ * Loaded in three weights (see QUEUE_FONTS in components/ui/Typography.tsx).
+ * A custom font file carries ONE weight, so the weight has to pick the family
+ * rather than being applied on top of it -- the same rule Typography follows
+ * for Plus Jakarta Sans. Setting `fontWeight: '700'` on the Regular face gives
+ * you Android's synthetic bold, which smears the stems and, worse, is not
+ * guaranteed to keep the advance width that this face was chosen for.
+ *
+ * On web the family name is followed by the real fallback stack, because there
+ * the faces are fetched over the network and may never arrive (useQueueFonts
+ * gives up after 2.5s rather than hold the app). Falling back to the browser's
+ * default sans would lose the fixed advance; this falls back to a mono.
  */
-export const MONO = Platform.select({
-  ios: 'Menlo',
-  android: 'monospace',
-  web: '"JetBrains Mono",ui-monospace,"Roboto Mono",monospace',
-  default: 'monospace',
-}) as string
+const MONO_STACK = Platform.OS === 'web' ? ',"JetBrains Mono",ui-monospace,"Roboto Mono",monospace' : ''
+
+const MONO_FAMILY: Record<string, string> = {
+  '400': 'JetBrainsMono_400Regular', normal: 'JetBrainsMono_400Regular',
+  '500': 'JetBrainsMono_400Regular',
+  '600': 'JetBrainsMono_600SemiBold',
+  '700': 'JetBrainsMono_700Bold', bold: 'JetBrainsMono_700Bold',
+  '800': 'JetBrainsMono_700Bold', '900': 'JetBrainsMono_700Bold',
+}
+
+/** The mono family for one weight. */
+export function monoFamily(weight: TextStyle['fontWeight'] = '400'): string {
+  return (MONO_FAMILY[String(weight)] ?? MONO_FAMILY['400']) + MONO_STACK
+}
+
+/**
+ * Family + weight for a monospaced run. Use this rather than `fontFamily: MONO`
+ * beside a `fontWeight`, which fake-bolds on Android.
+ */
+export function mono(weight: TextStyle['fontWeight'] = '400'): TextStyle {
+  // No `fontWeight` in the result, on any platform: the family already IS the
+  // weight, and asking for 700 on top of a 700 face is what produces synthetic
+  // bold -- in the browser as much as on Android, since each face is registered
+  // under its own name at normal weight. Typography does the same for the body
+  // face, for the same reason.
+  return { fontFamily: monoFamily(weight), fontWeight: 'normal' }
+}
+
+/** The regular face. Kept for call sites that set no weight of their own. */
+export const MONO = monoFamily('400')
 
 /** Tabular figures. Applied to every compared number in this kit. */
 export const NUMS = { fontVariant: ['tabular-nums'] as TextStyle['fontVariant'] }
@@ -90,7 +126,7 @@ export function Mono({ children, size = 13, color, weight = '600', style }: {
 }) {
   const { theme: t } = useTheme()
   return (
-    <Text style={[{ fontFamily: MONO, fontSize: size, color: color ?? t.q.ink, fontWeight: weight }, NUMS, style]}>
+    <Text style={[{ fontSize: size, color: color ?? t.q.ink }, mono(weight), NUMS, style]}>
       {nairaInBodyFace(children, weight)}
     </Text>
   )
@@ -924,6 +960,24 @@ export function BottomBar({ children, meta }: { children: ReactNode; meta?: Reac
  * The backdrop and the hardware back button both dismiss. Content scrolls, so a
  * sheet with many actions stays reachable on a short screen, and the bottom
  * inset is honoured so the last action is never under the home indicator.
+ *
+ * ── The keyboard ───────────────────────────────────────────────────────────
+ *
+ * This sheet is anchored to the bottom of the screen, which is exactly where
+ * the keyboard appears -- so every sheet with a text field in it was being
+ * covered by the keyboard, in all four apps. Reported from the patient app
+ * while entering a blood-pressure reading: the field was behind the keypad and
+ * the number could not be seen while it was typed.
+ *
+ * Handled with explicit Keyboard listeners rather than KeyboardAvoidingView.
+ * Inside a `transparent` + `statusBarTranslucent` Modal, Android does not
+ * resize the window, so KeyboardAvoidingView has nothing to react to and
+ * behaves differently from the same component on a plain screen. Listening for
+ * the height and lifting the sheet by it works identically on both platforms
+ * and inside the Modal.
+ *
+ * `maxHeight` shrinks to what is left above the keyboard, so the sheet's own
+ * ScrollView takes over rather than the content being pushed off the top.
  */
 export function Sheet({ title, sub, onClose, children }: {
   title: string
@@ -933,6 +987,9 @@ export function Sheet({ title, sub, onClose, children }: {
 }) {
   const { theme: t } = useTheme()
   const insets = useSafeAreaInsets()
+  const { height: screenH } = useWindowDimensions()
+  const kb = useKeyboardHeight()
+  const up = kb > 0
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(11,17,20,0.45)' }}>
@@ -948,8 +1005,14 @@ export function Sheet({ title, sub, onClose, children }: {
           borderTopRightRadius: 20,
           borderTopWidth: 1,
           borderColor: t.q.line,
-          maxHeight: '86%',
-          paddingBottom: insets.bottom,
+          // Lifted clear of the keyboard, and capped to the space that leaves.
+          // The 24 is breathing room so the sheet's last control is not flush
+          // against the top of the keyboard.
+          maxHeight: up ? Math.max(200, screenH - kb - 24) : '86%',
+          marginBottom: up ? kb : 0,
+          // The home-indicator inset is the keyboard's problem once it is up:
+          // the keyboard covers that area, so paying it twice leaves a gap.
+          paddingBottom: up ? 10 : insets.bottom,
         }}>
           <View style={{ alignItems: 'center', paddingTop: 8, paddingBottom: 4 }}>
             <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: t.q.line }} />
@@ -964,7 +1027,16 @@ export function Sheet({ title, sub, onClose, children }: {
             <IconBtn name="close" label="Close" onPress={onClose} size={22} />
           </View>
           <Hair inset={0} />
-          <ScrollView contentContainerStyle={{ paddingBottom: 14 }}>{children}</ScrollView>
+          {/* keyboardShouldPersistTaps: without it, the first tap on a button
+              while the keyboard is open is swallowed dismissing the keyboard,
+              so every save in a sheet with a field needed two taps. */}
+          <ScrollView
+            contentContainerStyle={{ paddingBottom: 14 }}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
+          >
+            {children}
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -1135,12 +1207,157 @@ export function Field({ label, hint, error, ...input }: {
   )
 }
 
-/** A scroll body with the handoff's bottom breathing room. */
-export function Body({ children, ...rest }: React.ComponentProps<typeof ScrollView>) {
+/**
+ * A scroll body with the handoff's bottom breathing room, which also gets out
+ * of the keyboard's way.
+ *
+ * Why the padding rather than KeyboardAvoidingView: Android is edge-to-edge
+ * from SDK 54 on, so `adjustResize` in the manifest no longer shrinks the
+ * window -- the app keeps its full height and the keyboard is simply drawn over
+ * the bottom of it. Anything within a keyboard's height of the bottom was
+ * therefore unreachable: not merely hidden, but impossible to scroll to,
+ * because the content ended where the keyboard began. Growing the scroll
+ * content by the keyboard's height gives every field somewhere to scroll to.
+ *
+ * Android only, deliberately. On iOS the screens that need it already wrap this
+ * in a KeyboardAvoidingView with `behavior="padding"`, and paying for the
+ * keyboard twice would leave a gap the size of the keyboard under the last
+ * field. Those wrappers pass `behavior={undefined}` on Android, where
+ * KeyboardAvoidingView then does nothing at all -- which is the gap this fills.
+ *
+ * `keyboardShouldPersistTaps` is on by default for the same reason the Sheet
+ * sets it: without it the first tap on a button while the keyboard is open is
+ * swallowed dismissing the keyboard, so every save needed two taps. Callers can
+ * still override either, and their own contentContainerStyle is merged, not
+ * replaced.
+ */
+export function Body({ children, contentContainerStyle, ...rest }: React.ComponentProps<typeof ScrollView>) {
+  const kb = useKeyboardHeight()
+  const lift = Platform.OS === 'android' ? kb : 0
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 28 }} {...rest}>
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
+      {...rest}
+      contentContainerStyle={[{ paddingBottom: 28 + lift }, contentContainerStyle]}>
       {children}
     </ScrollView>
+  )
+}
+
+/**
+ * A dropdown sized to sit beside a text field -- a number box and its unit,
+ * "30" and "days".
+ *
+ * Not Seg and not Chips: four units side by side at this width either truncate
+ * or wrap onto a second line, and both read as a mistake next to a 70px number
+ * box. A dropdown also keeps the control one line tall however many units get
+ * added later.
+ *
+ * The options open in a Sheet rather than a popover because there is no
+ * reliable anchored-popover primitive on both platforms here, and a four-row
+ * sheet is faster to hit on a phone than an anchored menu is anyway.
+ */
+export function InlineSelect<T extends string>({ label, value, options, onChange, title, minWidth = 118 }: {
+  /** The field label above the control, matching Field's. */
+  label?: string
+  value: T
+  options: { key: T; label: string }[]
+  onChange: (v: T) => void
+  /** The sheet's heading. Defaults to the label. */
+  title?: string
+  minWidth?: number
+}) {
+  const { theme: t } = useTheme()
+  const [open, setOpen] = useState(false)
+  const current = options.find(o => o.key === value)
+  return (
+    <View style={{ gap: 6 }}>
+      {!!label && <Text style={{ fontSize: 12.5, fontWeight: '600', color: t.q.ink70 }}>{label}</Text>}
+      <Pressable
+        onPress={() => setOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel={`${label ?? title ?? 'Choose'}: ${current?.label ?? 'choose'}`}
+        style={({ pressed }) => ({
+          minWidth, minHeight: 48, paddingHorizontal: 14, borderRadius: 14,
+          flexDirection: 'row', alignItems: 'center', gap: 8,
+          backgroundColor: pressed ? t.q.muted : t.q.field, borderWidth: 1, borderColor: t.q.line,
+        })}>
+        <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, color: current ? t.q.ink : t.q.ink60 }}>
+          {current?.label ?? 'Choose'}
+        </Text>
+        <Ionicons name="chevron-down" size={16} color={t.q.ink60} />
+      </Pressable>
+      {open && (
+        <Sheet title={title ?? label ?? 'Choose'} onClose={() => setOpen(false)}>
+          {options.map((o, i) => (
+            <View key={o.key}>
+              {i > 0 && <Hair />}
+              <Pressable
+                onPress={() => { onChange(o.key); setOpen(false) }}
+                accessibilityRole="button" accessibilityState={{ selected: o.key === value }}
+                style={({ pressed }) => ({
+                  flexDirection: 'row', alignItems: 'center', gap: 10,
+                  paddingHorizontal: 16, paddingVertical: 13,
+                  backgroundColor: pressed ? t.q.field : 'transparent',
+                })}>
+                <Text style={{ flex: 1, fontSize: 15, fontWeight: o.key === value ? '700' : '500', color: t.q.ink }}>
+                  {o.label}
+                </Text>
+                {o.key === value && <Ionicons name="checkmark" size={18} color={t.q.primary} />}
+              </Pressable>
+            </View>
+          ))}
+        </Sheet>
+      )}
+    </View>
+  )
+}
+
+/**
+ * A section that folds away, with the SectionHead's own typography so an open
+ * one is indistinguishable from a heading that never folded.
+ *
+ * Controlled, not self-managing: a screen with several of these usually wants
+ * to open one and close the rest, or to open whichever section the thing it
+ * just saved went into, and a component holding its own boolean cannot be told
+ * either of those things.
+ *
+ * `meta` carries what is inside -- "3 drugs", "2 tests" -- because that is the
+ * one thing a closed section has to keep saying. A fold that hides the count as
+ * well as the rows only tells the reader that they have to open it to find out,
+ * which is worse than no fold.
+ */
+export function Collapse({ title, meta, open, onToggle, calm, children }: {
+  title: string
+  meta?: string
+  open: boolean
+  onToggle: () => void
+  /** The patient-flow register, as on SectionHead. */
+  calm?: boolean
+  children: ReactNode
+}) {
+  const { theme: t } = useTheme()
+  return (
+    <View>
+      <Pressable
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={`${title}${meta ? `, ${meta}` : ''}`}
+        hitSlop={6}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 8 }}>
+        <Text style={calm
+          ? { flex: 1, fontSize: 15, fontWeight: '700', letterSpacing: -0.15, color: t.q.ink }
+          : { flex: 1, fontSize: 12, fontWeight: '700', letterSpacing: 0.72, textTransform: 'uppercase', color: t.q.ink60 }}>
+          {title}
+        </Text>
+        {!!meta && <Mono size={11.5} weight="700" color={t.q.ink60}>{meta}</Mono>}
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={t.q.ink60} />
+      </Pressable>
+      {open && children}
+    </View>
   )
 }
 
@@ -1181,5 +1398,5 @@ export function Empty({ title, body, action, onAction, icon }: {
 
 export const qs = StyleSheet.create({
   /** Money, totals and anything a patient will check against a receipt. */
-  naira: { fontFamily: MONO, fontWeight: '700' },
+  naira: mono('700'),
 })

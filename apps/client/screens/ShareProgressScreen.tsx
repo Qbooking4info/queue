@@ -9,7 +9,7 @@ import { useAuth } from '@queue/shared/contexts/AuthContext'
 import { haptics } from '@queue/shared/lib/haptics'
 import {
   Screen, AppBar, Body, Card, CardLabel, Hair, SectionHead, Row, Btn, Empty, Sheet, Notice,
-  MONO, NUMS,
+  MONO, mono, NUMS,
 } from '@queue/shared/components/q'
 import {
   listShares, lookupRecipient, inviteShare, respondToShare, revokeShare,
@@ -204,7 +204,7 @@ export function ShareProgressScreen({ navigation }: Props) {
             <SectionHead title="Your Patient ID" />
             <Card pad>
               <CardLabel>Give this to someone who wants to share with you</CardLabel>
-              <Text style={[{ fontFamily: MONO, fontSize: 26, fontWeight: '700', letterSpacing: 4, color: t.q.ink, marginTop: 8 }, NUMS]}>
+              <Text style={[{ fontSize: 26, letterSpacing: 4, color: t.q.ink, marginTop: 8 }, mono('700'), NUMS]}>
                 {myCode}
               </Text>
               <Text style={{ fontSize: 11.5, lineHeight: 17, color: t.q.ink60, marginTop: 8 }}>
@@ -312,7 +312,7 @@ function InviteSheet({ onClose, onDone }: { onClose: () => void; onDone: () => v
             style={{
               borderWidth: 1, borderColor: t.q.line, backgroundColor: t.q.field,
               borderRadius: 12, paddingHorizontal: 14, paddingVertical: 14,
-              fontFamily: MONO, fontSize: 24, fontWeight: '700', letterSpacing: 6,
+              ...mono('700'), fontSize: 24, letterSpacing: 6,
               textAlign: 'center', color: t.q.ink,
             }}
             accessibilityLabel="Their Patient ID"

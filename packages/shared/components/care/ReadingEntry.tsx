@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from 'react'
 import { View, Pressable, type TextInput as RNTextInput } from 'react-native'
 import { Text, TextInput } from '../ui/Typography'
 import { useTheme } from '../../contexts/ThemeContext'
-import { MONO, NUMS } from '../q/kit'
+import { mono, NUMS } from '../q/kit'
 import { MEASURES, needsConfirming, unitLabel, type MeasureKind } from '../../lib/readings'
 
 export interface ReadingValue {
@@ -100,7 +100,7 @@ export function ReadingEntry({ kind, value, onChange, autoFocus, showHint = true
                 borderRadius: 12, paddingHorizontal: 12, paddingVertical: 11,
                 // Mono and tabular: a reading the patient is checking against a
                 // device display should line up digit for digit with it.
-                fontFamily: MONO, fontSize: 22, fontWeight: '700', color: t.q.ink,
+                ...mono('700'), fontSize: 22, color: t.q.ink,
                 ...NUMS,
               }}
               accessibilityLabel={`${m.label}, ${f.label}`}

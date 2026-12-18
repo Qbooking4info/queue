@@ -7,7 +7,7 @@ import { useTheme } from '@queue/shared/contexts/ThemeContext'
 import { haptics } from '@queue/shared/lib/haptics'
 import {
   Screen, AppBar, Body, Card, CardLabel, Hair, SectionHead, Row, Btn, Empty, Sheet, Notice,
-  MONO, NUMS,
+  mono, NUMS,
 } from '@queue/shared/components/q'
 import { AdherenceChart } from '@queue/shared/components/care'
 import {
@@ -229,7 +229,7 @@ export function CaregiverScreen({ navigation }: Props) {
             <SectionHead title="Your Caregiver ID" />
             <Card pad>
               <CardLabel>Give this to a client who wants to add you</CardLabel>
-              <Text style={[{ fontFamily: MONO, fontSize: 26, fontWeight: '700', letterSpacing: 4, color: t.q.ink, marginTop: 8 }, NUMS]}>
+              <Text style={[{ fontSize: 26, letterSpacing: 4, color: t.q.ink, marginTop: 8 }, mono('700'), NUMS]}>
                 {profile.caregiver_code}
               </Text>
               {profile.verification !== 'verified' && (
@@ -407,7 +407,7 @@ function AddClientSheet({ onClose, onDone }: { onClose: () => void; onDone: () =
           style={{
             borderWidth: 1, borderColor: t.q.line, backgroundColor: t.q.field,
             borderRadius: 12, paddingHorizontal: 14, paddingVertical: 14,
-            fontFamily: MONO, fontSize: 24, fontWeight: '700', letterSpacing: 6,
+            ...mono('700'), fontSize: 24, letterSpacing: 6,
             textAlign: 'center', color: t.q.ink,
           }}
           accessibilityLabel="Client's Patient ID"

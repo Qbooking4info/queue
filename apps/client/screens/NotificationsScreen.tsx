@@ -1,13 +1,18 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { View, RefreshControl } from 'react-native'
 import { Text } from '@queue/shared/components/ui/Typography'
 import { Ionicons } from '@expo/vector-icons'
 import { useFocusEffect } from '@react-navigation/native'
 import { useTheme } from '@queue/shared/contexts/ThemeContext'
 import {
-  Screen, AppBar, Body, Card, Row, Hair, SectionHead, Empty, IconBtn, Mono,
+  Screen, AppBar, Body, Card, Row, Hair, SectionHead, Empty, IconBtn, Mono, Btn,
   type PillTone,
 } from '@queue/shared/components/q'
+import { Alert } from '@queue/shared/contexts/AlertContext'
+import {
+  getReminderAlertMode, setReminderAlertMode, testReminderAlert, rescheduleFromPlans,
+  type ReminderAlertMode,
+} from '@queue/shared/lib/carePlanReminders'
 import { useAuth }  from '@queue/shared/contexts/AuthContext'
 import { getNotifications, markNotificationRead, markAllNotificationsRead, getAppointmentById } from '@queue/shared/lib/api'
 import { SkeletonRow } from '@queue/shared/components/ui/Skeleton'
@@ -71,6 +76,10 @@ export function NotificationsScreen({ navigation }: Props) {
   const [items, setItems]      = useState<any[]>([])
   const [loading, setLoading]  = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  /** How reminders arrive. Read once; written through to storage on change. */
+  const [alertMode, setAlertMode] = useState<ReminderAlertMode>('ring')
+
+  useEffect(() => { getReminderAlertMode().then(setAlertMode) }, [])
 
   const load = useCallback(async (silent = false) => {
     // No signed-in user means there is nothing to load and never will be;
@@ -149,6 +158,60 @@ export function NotificationsScreen({ navigation }: Props) {
         <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(true) }}
           tintColor={t.q.primary} colors={[t.q.primary]} />
       }>
+        {/* How reminders arrive, above the inbox. This is the screen a patient
+            reaches from Profile -> Notifications, so it is where they look for
+            this -- and a reminder they cannot hear is the single most likely
+            reason a care plan stops being followed. */}
+        <SectionHead title="Reminder alerts" calm />
+        <Card>
+          {([
+            ['ring', 'Sound and vibration', 'Queue’s own chime, over whatever is on screen', 'volume-high-outline'],
+            ['vibrate', 'Vibration only', 'No sound, still appears over what you are doing', 'phone-portrait-outline'],
+            ['silent', 'Silent', 'Waits quietly in your notifications', 'notifications-off-outline'],
+          ] as const).map(([mode, title, sub_, icon], i) => (
+            <View key={mode}>
+              {i > 0 && <Hair />}
+              <Row
+                icon={icon}
+                iconTone={alertMode === mode ? 'teal' : 'neutral'}
+                title={title}
+                sub={sub_}
+                right={alertMode === mode
+                  ? <Ionicons name="checkmark-circle" size={22} color={t.q.primary} />
+                  : undefined}
+                onPress={async () => {
+                  haptics.tap()
+                  setAlertMode(mode)
+                  await setReminderAlertMode(mode)
+                  // Rescheduled immediately: the choice is expressed by which
+                  // channel the reminders sit on, and the ones already queued
+                  // are on the old one. Without this the setting would appear
+                  // to do nothing until the next time the plan screen loaded.
+                  await rescheduleFromPlans()
+                }}
+              />
+            </View>
+          ))}
+        </Card>
+        <View style={{ paddingHorizontal: 18, paddingTop: 8, gap: 8 }}>
+          <Btn
+            label="Test the reminder sound"
+            variant="secondary"
+            icon="play-outline"
+            onPress={async () => {
+              haptics.tap()
+              const message = await testReminderAlert()
+              if (message) Alert.alert('Could not test it', message)
+            }}
+          />
+          <Text style={{ fontSize: 11.5, lineHeight: 17, color: t.q.ink60 }}>
+            Android remembers its own setting for each of these three once you change it in the
+            phone&apos;s own notification settings, and that always wins over this.
+          </Text>
+        </View>
+
+        <SectionHead title="Your notifications" calm />
+
         {loading ? (
           <Card><SkeletonRow /><SkeletonRow /><SkeletonRow /></Card>
         ) : items.length === 0 ? (

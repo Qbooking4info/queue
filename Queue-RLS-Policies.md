@@ -317,19 +317,41 @@ PUBLIC and granted to `authenticated` only.
 
 ---
 
-## `care_plan_task_logs` *(`20261013000006`, `20261025000001`)*
+## `care_plan_task_logs` *(`20261013000006`, `20261025000001`, `20261210000001`)*
 | Policy | Operation | Rule |
 |---|---|---|
 | care plan logs readable with their plan | SELECT | `plan_id IN (SELECT id FROM care_plans)` |
-| patient ticks own care plan task | INSERT | plan is `active` and the caller's own; `done_on` within the plan's `starts_on`..`ends_on`; `task_id` belongs to that plan; and `done_on` is today or yesterday |
+| patient ticks own care plan task | INSERT | plan is `active` and the caller's own; `done_on` within the plan's `starts_on`..`ends_on`; `task_id` belongs to that plan; and `done_on` is today or yesterday **in Nigerian time** — `BETWEEN queue_today() - 1 AND queue_today()` |
 | patient unticks own care plan task | DELETE | own plan **and** `done_on >= CURRENT_DATE - 1` |
 
 Ticking is bounded to today or yesterday in both directions, so a patient cannot
 retroactively manufacture — or erase — a month of adherence the hospital is reading.
 
+### Why `queue_today()` and not `current_date` *(`20261210000001`)*
+
+The database runs in **UTC**; every user is in **WAT (UTC+1)**. `keepOccurrence`
+sends `done_on` as the *device's* local date, which is right — that is the day the
+dose belongs to. Checking it against `current_date` compared a Nigerian date to a
+UTC one, so for the first hour of every Nigerian day the app sent tomorrow's date
+by the database's reckoning and **every tick was refused** with
+`new row violates row-level security policy for table "care_plan_task_logs"`.
+
+Measured on production at 2026-12-09 23:12 UTC: `current_date` was `2026-12-09`
+while `(now() at time zone 'Africa/Lagos')::date` was `2026-12-10`.
+
+`public.queue_today()` (STABLE, not SECURITY DEFINER, `EXECUTE` to `authenticated`
+and `service_role`) returns `(now() AT TIME ZONE 'Africa/Lagos')::date`. Both
+INSERT policies use it. **Use it anywhere a date sent by a device is compared
+against "today".**
+
+The DELETE policies keep `current_date` deliberately: they are lower bounds only,
+and a device date runs at most a day *ahead* of UTC, never behind, so a lower
+bound is satisfied more easily rather than less. The same holds for
+`patient_readings`' `taken_on >= current_date - 7`.
+
 ---
 
-## `hospital_beds` *(`20261121000004`)*
+## `hospital_beds` *(`20261121000004`, deprecated `20261213000003`)*
 | Policy | Operation | Rule |
 |---|---|---|
 | Hospital staff manage own beds | ALL | active, non-`ambulance_crew` `hospital_admins` **or** `clinic_admins` of the row's hospital |
@@ -337,6 +359,29 @@ retroactively manufacture — or erase — a month of adherence the hospital is 
 No patient or crew policy, deliberately. What those two need is the single
 derived word on `hospitals.bed_space_status`, which they already read — not a
 list of which bed is free in which ward.
+
+**Deprecated (`20261213000003`).** The per-bed ward board is no longer written
+or read by any app, and its `hospital_beds_refresh_space` trigger has been
+dropped, so it no longer derives `hospitals.bed_space_status`. Emergency bed
+space is now `hospitals.beds_free` / `hospitals.beds_total`, entered by the
+emergency department. The table, its rows and the policy above are left in
+place; nothing was migrated out of it.
+
+### Emergency bed space on `hospitals` *(`20261213000003`, `20261213000004`)*
+
+Who may write the counts is **not** an RLS rule — the write goes through
+`PATCH /api/hospitals/[id]/bed-space` with the service role, which admits
+`super_admin`, `hospital_admin`, and a `clinic_admin`/`front_desk` whose
+`clinicId` is the hospital's `is_emergency` clinic (a single-clinic hospital
+has no separate emergency clinic, so its desk qualifies). Staff of some other
+clinic are refused, and the hospital app's recurring prompt applies the same
+test client-side so nobody is ever shown a prompt they cannot answer.
+
+Column grants to `anon` (`20261213000004`): `bed_space_status`,
+`bed_space_updated_at`, `beds_free`, `beds_total`.
+`bed_space_reminder_minutes` is deliberately **not** granted — how often a desk
+is prompted is the hospital's internal operating setting, not something a
+patient should be able to infer staffing from.
 
 ---
 
@@ -412,7 +457,7 @@ somebody's medical record, so the client never supplies either.
 
 | Policy | Cmd | Who |
 |---|---|---|
-| `caregiver ticks client care plan task` | INSERT | `my_caregiver_recordable_ids()`, active plan, its own task, today or yesterday — the same bounds the patient's own policy uses |
+| `caregiver ticks client care plan task` | INSERT | `my_caregiver_recordable_ids()`, active plan, its own task, today or yesterday — the same bounds the patient's own policy uses, and since `20261210000001` the same `queue_today()` window |
 | `caregiver unticks client care plan task` | DELETE | same, `done_on >= current_date - 1` |
 | `care plans readable by caregiver` | SELECT | `my_caregiver_client_ids()` **or** `shared_with_me('full')`. `adherence` and `adherence_readings` deliberately cannot read the plan: a task titled "Metformin 500mg, morning" names the diagnosis |
 
@@ -470,3 +515,4 @@ reads across every patient's appointments.
 | `may_see_adherence(uuid)` | `authenticated` |
 | `shared_care_schedule(uuid)`, `shared_care_times(uuid)`, `shared_care_logs(uuid, date)` | `authenticated`. Gated on `may_see_adherence()`; return the schedule **without titles** |
 | `due_appointment_reminders(int)` | **`service_role` only** |
+| `estimate_unassigned_queue(uuid, date, uuid)` *(`20261213000005`)* | **`service_role` only** — `REVOKE ALL … FROM public, anon, authenticated`. It aggregates every doctor's live load at a hospital; a patient learns their own estimate through `GET /api/appointments/[id]/queue-position` on their own appointment, not by querying any hospital's board |

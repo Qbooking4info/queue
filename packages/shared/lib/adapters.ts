@@ -88,5 +88,7 @@ export function toDisplayHospital(h: HospitalWithDoctors): DisplayHospital {
     is_24_hours:         (h as any).is_24_hours          ?? null,
     bed_space_status:      h.bed_space_status      ?? null,
     bed_space_updated_at:  h.bed_space_updated_at  ?? null,
+    beds_free:             (h as any).beds_free  ?? null,
+    beds_total:            (h as any).beds_total ?? null,
   }
 }

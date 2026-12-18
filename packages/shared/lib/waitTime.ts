@@ -85,3 +85,35 @@ export function formatAsOf(asOf: string | null | undefined): string | null {
   if (Number.isNaN(t.getTime())) return null
   return `as of ${t.toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', hour12: false })}`
 }
+
+/**
+ * The queue standing for a patient with no doctor assigned yet.
+ *
+ * At an OPD this is the normal state -- "a doctor will be assigned when you
+ * arrive" -- and it used to mean the patient was shown nothing while standing
+ * in the waiting room. One number is genuinely unknowable, because which doctor
+ * they land with decides it. The range is not: with three doctors holding 10,
+ * 15 and 20 patients, a patient joining now lands between 11th and 21st.
+ *
+ * Returns null when there is nothing to say (no doctor on duty has a queue to
+ * reason about), so the caller prints its own placeholder rather than a bound
+ * of 1 to 1 that is not a real estimate.
+ */
+export function formatUnassignedStanding(
+  minPosition: number | null | undefined,
+  maxPosition: number | null | undefined,
+  doctorsAvailable?: number | null,
+): string | null {
+  if (minPosition == null || maxPosition == null) return null
+  if (doctorsAvailable != null && doctorsAvailable <= 0) return null
+  if (minPosition === maxPosition) return `About ${minPosition} in the queue`
+  return `Between ${minPosition} and ${maxPosition} in the queue`
+}
+
+/** "Across 3 doctors on duty" -- why the answer above is a range at all. */
+export function formatDoctorsAvailable(doctorsAvailable: number | null | undefined): string | null {
+  if (doctorsAvailable == null || doctorsAvailable <= 0) return null
+  return doctorsAvailable === 1
+    ? 'Across the 1 doctor on duty'
+    : `Across the ${doctorsAvailable} doctors on duty`
+}

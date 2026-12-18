@@ -12,7 +12,7 @@ import { View, ActivityIndicator, TouchableOpacity } from 'react-native'
 import { Text } from '@queue/shared/components/ui/Typography'
 import { Ionicons } from '@expo/vector-icons'
 
-import { ThemeProvider, useTheme, V4_PALETTES } from '@queue/shared/contexts/ThemeContext'
+import { ThemeProvider, useTheme } from '@queue/shared/contexts/ThemeContext'
 import { useQueueFonts } from '@queue/shared/hooks/useQueueFonts'
 import { AppLoading } from '@queue/shared/components/ui/AppLoading'
 import { AlertProvider }           from '@queue/shared/contexts/AlertContext'
@@ -52,6 +52,7 @@ import { NoAccessScreen } from '@queue/shared/components/NoAccessScreen'
 import { HospitalMessagesScreen } from './screens/staff/HospitalMessagesScreen'
 import { StaffShiftsScreen } from './screens/staff/StaffShiftsScreen'
 import { BedsScreen } from './screens/staff/BedsScreen'
+import { BedSpacePrompt } from './components/BedSpacePrompt'
 import { ChatScreen } from '@queue/shared/screens/ChatScreen'
 import { QTabBar } from '@queue/shared/components/q'
 
@@ -184,7 +185,9 @@ function AppNavigator() {
           onSignOut={() => { void signOut() }} />
       )
     }
-    return <SafeAreaProvider>{content}<OfflineBanner /></SafeAreaProvider>
+    // The bed-space prompt decides for itself whether this account is the
+    // emergency desk and whether the count is due; it renders nothing otherwise.
+    return <SafeAreaProvider>{content}<OfflineBanner /><BedSpacePrompt /></SafeAreaProvider>
   }
 
   if (!splashDone) {
@@ -238,7 +241,7 @@ function App() {
   // up and reads as a crash.
   if (!fontsReady) return <AppLoading />
   return (
-    <ThemeProvider palettes={V4_PALETTES} defaultMode="light">
+    <ThemeProvider app="hospital" defaultMode="light">
       <AlertProvider>
         <AuthProvider>
           <LocationProvider>

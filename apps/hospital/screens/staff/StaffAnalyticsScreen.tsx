@@ -41,7 +41,7 @@ function fmtMinutes(m: number | null): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`
 }
 
-const SPEC_COLORS = ['#0F766E','#5B9EFF','#A78BFA','#EF9F27','#FF8C42']
+const SPEC_COLORS = ['#047857','#5B9EFF','#A78BFA','#EF9F27','#FF8C42']
 
 interface Props { navigation: { goBack: () => void; canGoBack?: () => boolean } }
 

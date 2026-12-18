@@ -8,6 +8,7 @@ import { createClient } from '@/lib/supabase/client'
 import {  } from '@/components/dashboard/Badge'
 import { SkeletonRow } from '@/components/dashboard/SkeletonRow'
 import { BedSpaceWidget } from '@/components/dashboard/BedSpaceWidget'
+import { BedSpaceReminder } from '@/components/dashboard/BedSpaceReminder'
 import { ReferPatientModal } from '../specialist/ReferPatientModal'
 import type { AdminAppointment } from '@/lib/admin-api'
 import { fmtLocalDate } from '@/lib/dashboard-utils'
@@ -175,11 +176,24 @@ export default function QueuePage() {
       </div>
 
       {canManageBedSpace && hospital && (
-        <BedSpaceWidget
-          hospitalId={hospital.id}
-          initialStatus={hospital.bed_space_status ?? 'unknown'}
-          initialUpdatedAt={hospital.bed_space_updated_at ?? null}
-        />
+        <>
+          <BedSpaceWidget
+            hospitalId={hospital.id}
+            initialStatus={hospital.bed_space_status ?? 'unknown'}
+            initialUpdatedAt={hospital.bed_space_updated_at ?? null}
+            initialFree={hospital.beds_free ?? null}
+            initialTotal={hospital.beds_total ?? null}
+            initialReminderMinutes={hospital.bed_space_reminder_minutes ?? undefined}
+          />
+          <BedSpaceReminder
+            hospitalId={hospital.id}
+            status={hospital.bed_space_status ?? 'unknown'}
+            updatedAt={hospital.bed_space_updated_at ?? null}
+            free={hospital.beds_free ?? null}
+            total={hospital.beds_total ?? null}
+            reminderMinutes={hospital.bed_space_reminder_minutes ?? undefined}
+          />
+        </>
       )}
 
       {/* Summary chips */}

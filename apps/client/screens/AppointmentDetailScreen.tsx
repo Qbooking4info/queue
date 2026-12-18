@@ -13,8 +13,7 @@ import { useAuth }  from '@queue/shared/contexts/AuthContext'
 import { getOrCreateConversation, startConversation } from '@queue/shared/lib/chat'
 import { haptics } from '@queue/shared/lib/haptics'
 import { QueuePositionPicker } from '@queue/shared/components/QueuePositionPicker'
-import { cancelAppointment, previewCancellation, getHospitalById, selfCheckIn } from '@queue/shared/lib/api'
-import * as ExpoLocation from 'expo-location'
+import { cancelAppointment, previewCancellation, getHospitalById } from '@queue/shared/lib/api'
 import { payForAppointment } from '@queue/shared/lib/payments'
 import { getPaymentForAppointment, shareReceipt, type ReceiptPayment } from '@queue/shared/lib/receipt'
 import { toDisplayHospital } from '@queue/shared/lib/adapters'
@@ -41,8 +40,6 @@ export function AppointmentDetailScreen({ navigation, route }: Props) {
   const raw = rawParam
   const [cancelled,          setCancelled]          = useState(false)
   const [cancelling,         setCancelling]         = useState(false)
-  const [checkingIn,         setCheckingIn]         = useState(false)
-  const [checkedIn,          setCheckedIn]          = useState(false)
   const [refundPct,          setRefundPct]          = useState(100)
   const [payment,            setPayment]            = useState<ReceiptPayment | null>(null)
   const [savingReceipt,      setSavingReceipt]      = useState(false)
@@ -309,46 +306,6 @@ export function AppointmentDetailScreen({ navigation, route }: Props) {
     }
   }
 
-
-  /**
-   * "I have arrived." Only offered where the hospital has turned self
-   * check-in on; the server re-checks that, that this is today's booking, and
-   * that the phone is actually at the hospital before issuing a number.
-   */
-  const handleSelfCheckIn = async () => {
-    setCheckingIn(true)
-    try {
-      const { status } = await ExpoLocation.requestForegroundPermissionsAsync()
-      if (status !== 'granted') {
-        haptics.error()
-        Alert.alert('Location needed',
-          'We check you are at the hospital before giving you a number. Allow location, or check in at the front desk.')
-        return
-      }
-      const pos = await ExpoLocation.getCurrentPositionAsync({ accuracy: ExpoLocation.Accuracy.Balanced })
-      const res = await selfCheckIn(raw.id, { lat: pos.coords.latitude, lng: pos.coords.longitude })
-      if (!res.ok) {
-        haptics.error()
-        Alert.alert('Not checked in', res.error)
-        return
-      }
-      haptics.success()
-      setCheckedIn(true)
-      if (res.queuePosition != null) setQueuePosition(res.queuePosition)
-      Alert.alert(
-        res.queuePosition != null ? `You are number ${res.queuePosition}` : 'You are checked in',
-        res.estimatedWait != null
-          ? `About ${res.estimatedWait} minutes. Your number is on this screen.`
-          : 'Your number will appear here in a moment.',
-      )
-    } catch {
-      haptics.error()
-      Alert.alert('Not checked in', 'We could not get your location. Please check in at the front desk.')
-    } finally {
-      setCheckingIn(false)
-    }
-  }
-
   const handleCancel = async () => {
     // What cancelling costs, shown BEFORE the patient confirms.
     //
@@ -584,27 +541,6 @@ export function AppointmentDetailScreen({ navigation, route }: Props) {
           </Card>
         )}
 
-        {/* "I have arrived." Shown only where the hospital has opted into self
-            check-in, on the day, and before they are in the queue -- so the
-            button is never offered when the server would refuse it. */}
-        {isInPerson && isConfirmed && !cancelled && !checkedIn
-          && raw.status !== 'checked_in' && raw.status !== 'in_progress'
-          && raw.appointment_date === todayLocalDate()
-          && (raw.hospital as { allow_self_check_in?: boolean | null } | null)?.allow_self_check_in && (
-          <>
-            <SectionHead title="At the hospital?" />
-            <Card>
-              <View style={{ padding: 14, gap: 10 }}>
-                <Text style={{ fontSize: 13, lineHeight: 19, color: t.q.ink70 }}>
-                  Check in from here once you have arrived and we will give you your number. We confirm
-                  you are at {appt.hospital} first.
-                </Text>
-                <Btn label="I have arrived" icon="hand-left-outline"
-                  loading={checkingIn} onPress={handleSelfCheckIn} />
-              </View>
-            </Card>
-          </>
-        )}
 
         {/* Live queue figures, once there are any. Tapping opens the full
             live-queue screen rather than burying the queue inside this one. */}

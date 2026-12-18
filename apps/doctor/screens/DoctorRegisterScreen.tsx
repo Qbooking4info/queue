@@ -9,6 +9,7 @@ import { ProfileFields, EMPTY_PROFILE, profileProblem, type ProfileValues } from
 import { PasswordInput, PasswordChecklist, TermsCheckbox, passwordProblem, cleanReferral } from '@queue/shared/components/ui/PasswordField'
 import {
   Screen, AppBar, Body, Field, Notice, Btn, BottomBar, SectionHead, Card, CardLabel,
+  NameFields, EMPTY_NAME, composeName, nameProblem, type PersonName,
 } from '@queue/shared/components/q'
 
 interface Props { navigation: any }
@@ -23,7 +24,7 @@ export function DoctorRegisterScreen({ navigation }: Props) {
   const { theme: t } = useTheme()
   const { signUp, setPendingDoctorOnboarding } = useAuth()
 
-  const [fullName, setFullName] = useState('')
+  const [name, setName] = useState<PersonName>(EMPTY_NAME)
   const [email,    setEmail]    = useState('')
   const [phone,    setPhone]    = useState('')
   const [pass,     setPass]     = useState('')
@@ -35,7 +36,8 @@ export function DoctorRegisterScreen({ navigation }: Props) {
   const [busy,     setBusy]     = useState(false)
 
   async function handleRegister() {
-    if (!fullName.trim()) { setError('Enter your full name.');     return }
+    const badName = nameProblem(name)
+    if (badName) { setError(badName); return }
     if (!email.trim())    { setError('Enter your work email.');    return }
     if (!phone.trim())    { setError('Enter your phone number.');  return }
     const missing = profileProblem(profile)
@@ -52,9 +54,10 @@ export function DoctorRegisterScreen({ navigation }: Props) {
     // screen instead of onboarding. (Same ordering bug, same fix, as hospital sign-up.)
     setPendingDoctorOnboarding(true)
     const err = await signUp(
-      email.trim().toLowerCase(), pass, fullName.trim(), phone.trim(), profile.dob, REGISTERED_VIA_DOCTOR,
+      email.trim().toLowerCase(), pass, composeName(name), phone.trim(), profile.dob, REGISTERED_VIA_DOCTOR,
       { referralCode: referral ? cleanReferral(referral) : undefined, acceptedTermsAt: new Date().toISOString(),
-        title: profile.title, gender: profile.gender, country: profile.country, state: profile.state.trim() },
+        title: profile.title, gender: profile.gender, country: profile.country, state: profile.state.trim(),
+        name },
     )
     setBusy(false)
     if (err) {
@@ -87,8 +90,7 @@ export function DoctorRegisterScreen({ navigation }: Props) {
           <SectionHead title="You" />
           <Card>
             <View style={{ padding: 14, gap: 14 }}>
-              <Field label="Full name" value={fullName} onChangeText={setFullName}
-                placeholder="Dr. Adaeze Okonkwo" autoCapitalize="words" autoCorrect={false} />
+              <NameFields value={name} onChange={setName} />
               <Field label="Work email" value={email} onChangeText={setEmail}
                 placeholder="you@hospital.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />
               <Field label="Phone number" value={phone} onChangeText={setPhone}

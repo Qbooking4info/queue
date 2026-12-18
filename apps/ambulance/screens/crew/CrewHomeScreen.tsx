@@ -476,7 +476,7 @@ export function CrewHomeScreen() {
           const severe = incoming.triage_level != null && incoming.triage_level <= 2
           const ring = secs <= 10 ? '#FCA5A5' : '#FFFFFF'
           return (
-            <View style={{ flex: 1, backgroundColor: severe ? '#7F1D1D' : '#134E4A', padding: 24, paddingTop: 64, justifyContent: 'space-between' }}>
+            <View style={{ flex: 1, backgroundColor: severe ? '#7F1D1D' : '#6B0A1D', padding: 24, paddingTop: 64, justifyContent: 'space-between' }}>
               <View style={{ alignItems: 'center', gap: 16 }}>
                 <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '700', letterSpacing: 1.6 }}>
                   {severe ? 'NEW JOB · EMERGENCY' : 'NEW JOB'}
@@ -524,8 +524,8 @@ export function CrewHomeScreen() {
                     { minHeight: 72, borderRadius: 18, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
                     pressed && { transform: [{ scale: 0.97 }] },
                   ]}>
-                  {busy ? <ActivityIndicator color="#134E4A" />
-                    : <Text style={{ fontSize: 20, fontWeight: '800', color: severe ? '#7F1D1D' : '#134E4A' }}>Accept</Text>}
+                  {busy ? <ActivityIndicator color="#6B0A1D" />
+                    : <Text style={{ fontSize: 20, fontWeight: '800', color: severe ? '#7F1D1D' : '#6B0A1D' }}>Accept</Text>}
                 </Pressable>
                 <Pressable disabled={busy}
                   onPress={() => { Vibration.cancel(); handleRespond(incoming.offer_id, 'decline') }}

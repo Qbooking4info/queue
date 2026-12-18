@@ -20,7 +20,10 @@
  */
 import { createElement } from 'react'
 import { act, create } from 'react-test-renderer'
-import { Mono, MONO, NAIRA } from '../kit'
+import { Mono, monoFamily, NAIRA } from '../kit'
+
+/** The face `Mono` resolves to at its default weight (600). */
+const MONO_DEFAULT = monoFamily('600')
 
 jest.mock('../../../contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: { q: { ink: '#000', ink60: '#666' } } }),
@@ -70,7 +73,7 @@ describe('Mono — naira sign', () => {
     expect(run).toBeTruthy()
     const family = flat(run!.props.style).fontFamily
     expect(family).toMatch(BODY_FACE)
-    expect(family).not.toBe(MONO)
+    expect(family).not.toBe(MONO_DEFAULT)
   })
 
   it('still draws the digits in the mono face, so columns line up', () => {
@@ -78,7 +81,7 @@ describe('Mono — naira sign', () => {
     // neighbours and the queue/price columns stop aligning.
     const tree = render([NAIRA, '15,000'])
     const outer = textRuns(tree)[0]
-    expect(flat(outer.props.style).fontFamily).toBe(MONO)
+    expect(flat(outer.props.style).fontFamily).toBe(MONO_DEFAULT)
   })
 
   it('renders the whole amount, symbol and digits, with nothing dropped', () => {
@@ -105,7 +108,7 @@ describe('Mono — naira sign', () => {
     // not be split or restyled.
     const runs = textRuns(render('QUE-00421'))
     expect(runs).toHaveLength(1)
-    expect(flat(runs[0].props.style).fontFamily).toBe(MONO)
+    expect(flat(runs[0].props.style).fontFamily).toBe(MONO_DEFAULT)
     // Children.map always hands back an array, even for a single child.
     expect(([] as unknown[]).concat(runs[0].props.children)).toEqual(['QUE-00421'])
   })

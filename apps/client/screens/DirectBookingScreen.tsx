@@ -14,7 +14,7 @@ import { haptics } from '@queue/shared/lib/haptics'
 import { fmtLocalDate } from '@queue/shared/lib/format'
 import {
   Screen, AppBar, Body, Card, CardLabel, Row, SectionHead, Field, Notice,
-  Btn, BottomBar, Mono, MONO,
+  Btn, BottomBar, Mono, mono,
 } from '@queue/shared/components/q'
 
 interface Props { navigation: any; route: any }
@@ -142,7 +142,7 @@ export function DirectBookingScreen({ navigation, route }: Props) {
                     backgroundColor: on ? t.q.sel : t.q.surface,
                     borderWidth: 1, borderColor: on ? t.q.primary : t.q.line,
                   }}>
-                  <Text style={{ fontFamily: MONO, fontSize: 12.5, fontWeight: on ? '700' : '400', color: on ? t.q.primary : t.q.ink70 }}>
+                  <Text style={[{ fontSize: 12.5, color: on ? t.q.primary : t.q.ink70 }, mono(on ? '700' : '400')]}>
                     {tm.label}
                   </Text>
                 </Pressable>

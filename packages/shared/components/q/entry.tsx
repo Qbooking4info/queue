@@ -16,7 +16,7 @@ import { StatusBar } from 'expo-status-bar'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Text } from '../ui/Typography'
 import { QueueMark, QUEUE_TAGLINE } from '../ui/QueueMark'
-import { PinnedLightTheme } from '../../contexts/ThemeContext'
+import { PinnedLightTheme, useTheme } from '../../contexts/ThemeContext'
 import { entry } from '../../theme/queueTokens'
 
 /**
@@ -36,8 +36,13 @@ import { entry } from '../../theme/queueTokens'
  */
 export function EntryScreen({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   const insets = useSafeAreaInsets()
+  // The ground is this app's accent, not one shared teal: the four front doors
+  // are teal, navy, jade and crimson. Everything drawn on top of it -- the
+  // whites, the alphas, the outline -- is unchanged, because all four grounds
+  // are saturated and mid-dark or darker.
+  const { entry: e, app } = useTheme()
   return (
-    <View style={[{ flex: 1, backgroundColor: entry.bg }, style]}>
+    <View style={[{ flex: 1, backgroundColor: e.bg }, style]}>
       <StatusBar style="light" />
       <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         {children}
@@ -122,6 +127,7 @@ export function EntryHeader({
  * this one is a sheet the form sits in, not a row container.
  */
 export function EntryCard({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const { app } = useTheme()
   return (
     <View
       style={[{
@@ -129,7 +135,9 @@ export function EntryCard({ children, style }: { children: ReactNode; style?: St
         backgroundColor: entry.card, borderRadius: 20,
         paddingVertical: 12, overflow: 'hidden',
       }, style]}>
-      <PinnedLightTheme>{children}</PinnedLightTheme>
+      {/* The card is white in every app, but the controls inside it are not:
+          a Sign in button on the doctor's card is navy. */}
+      <PinnedLightTheme app={app}>{children}</PinnedLightTheme>
     </View>
   )
 }

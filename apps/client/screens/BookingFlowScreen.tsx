@@ -22,7 +22,7 @@ import { getWallet, payWithWallet, naira } from '@queue/shared/lib/wallet'
 import { emergencyPremium, totalBookingFee, EMERGENCY_FEE_MULTIPLIER } from '@queue/shared/lib/fees'
 import {
   Screen, AppBar, Body, Card, CardLabel, Row, Hair, SectionHead, Seg, Btn, BottomBar,
-  Notice, DetailRow, Field, SearchField, Empty, Mono, MONO,
+  Notice, DetailRow, Field, SearchField, Empty, Mono, mono,
 } from '@queue/shared/components/q'
 import type { DisplayHospital } from '@queue/shared/components/hospital/HospitalCard'
 import type { Clinic, BookingResult, DayHours, LinkedDependent } from '@queue/shared/lib/api'
@@ -1112,7 +1112,7 @@ export function BookingFlowScreen({ navigation, route }: Props) {
                           backgroundColor: on ? t.q.sel : t.q.surface,
                           borderWidth: 1, borderColor: on ? t.q.primary : t.q.line,
                         }}>
-                        <Text style={{ fontFamily: MONO, fontSize: 13, fontWeight: on ? '700' : '400', color: on ? t.q.primary : t.q.ink70 }}>
+                        <Text style={[{ fontSize: 13, color: on ? t.q.primary : t.q.ink70 }, mono(on ? '700' : '400')]}>
                           {sl.label}
                         </Text>
                       </Pressable>

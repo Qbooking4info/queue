@@ -18,6 +18,8 @@ export type HospitalWithDoctors = Hospital & { latitude?: number | null; longitu
   is_24_hours?: boolean | null
   bed_space_status?: BedSpaceStatus | null
   bed_space_updated_at?: string | null
+  beds_free?: number | null
+  beds_total?: number | null
   hospital_specialties?: { specialty: { name: string; icon: string | null } | null }[]
   services?: { name: string; is_active: boolean | null }[]
 }
@@ -36,7 +38,7 @@ const HOSPITAL_SELECT = 'id, name, slug, address, city, state, country, phone, w
   'type, description, logo_url, cover_url, latitude, longitude, ' +
   'accepts_virtual, emergency_hours, opd_fee, avg_rating, review_count, is_verified, ' +
   'is_24_hours, daily_booking_limit, approval_mode, requires_referral, clinic_model, ' +
-  'bed_space_status, bed_space_updated_at, ' +
+  'bed_space_status, bed_space_updated_at, beds_free, beds_total, ' +
   `doctors(${DOCTOR_SELECT}), ` +
   'hospital_specialties(specialty:specialties!hospital_specialties_specialty_id_fkey(name, icon)), ' +
   'services(name, is_active)'
@@ -48,10 +50,7 @@ const HOSPITAL_SELECT = 'id, name, slug, address, city, state, country, phone, w
 // registration_number/mdcn_accreditation for the caller's own device even though the
 // anon-key path already excludes them; see 20260726000004_column_privacy_doctors_hospitals_v2.sql).
 const APPOINTMENT_HOSPITAL_SELECT = 'id, name, slug, address, city, state, phone, whatsapp, ' +
-  // allow_self_check_in (20261121000009) decides whether the patient is
-  // offered a "I have arrived" button or told to see the desk. Reading it here
-  // means the screen never offers a check-in the server will refuse.
-  'latitude, longitude, opd_fee, is_24_hours, emergency_hours, allow_self_check_in'
+  'latitude, longitude, opd_fee, is_24_hours, emergency_hours'
 
 // Routed through a cached Next.js API route (60s edge cache) instead of
 // querying Supabase directly — this is the highest-volume read in the app
@@ -317,9 +316,6 @@ export interface AppointmentHospital {
   opd_fee: number | null
   is_24_hours: boolean | null
   emergency_hours: boolean | null
-  /** Optional: absent until 20261121000009 is applied, false unless the
-   *  hospital has opted in. */
-  allow_self_check_in?: boolean | null
 }
 
 export type AppointmentWithRelations = Appointment & {
@@ -813,38 +809,6 @@ export async function createReferral(payload: {
 
 // ── Cancel appointment (with refund policy) ───────────────────────────────────
 
-export type SelfCheckInResult =
-  | { ok: true; queuePosition: number | null; estimatedWait: number | null }
-  | { ok: false; error: string; code?: 'SELF_CHECK_IN_OFF' | 'NO_HOSPITAL_LOCATION' | 'TOO_FAR' }
-
-/**
- * Join the queue on arrival, from the patient's own phone.
- *
- * The hospital has to have turned this on, the booking has to be for today,
- * and the phone has to be at the hospital -- the server checks all three, and
- * the `code` on a refusal says which one failed so the screen can explain
- * rather than just going red.
- */
-export async function selfCheckIn(
-  appointmentId: string,
-  coords: { lat: number; lng: number },
-): Promise<SelfCheckInResult> {
-  const headers = await authHeader()
-  if (!headers) return { ok: false, error: 'Not authenticated' }
-  try {
-    const res = await fetch(`${API_URL}/api/appointments/${appointmentId}/self-check-in`, {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify(coords),
-    })
-    const body = await res.json().catch(() => ({}))
-    if (!res.ok) return { ok: false, error: body?.error ?? 'Could not check you in', code: body?.code }
-    return { ok: true, queuePosition: body?.queuePosition ?? null, estimatedWait: body?.estimatedWait ?? null }
-  } catch {
-    return { ok: false, error: 'Could not reach the hospital. Please see the front desk.' }
-  }
-}
-
 /** What cancelling now would cost, without cancelling. */
 export async function previewCancellation(id: string): Promise<{
   cancellable: boolean
@@ -1020,15 +984,22 @@ export async function saveConsultVitalsAndNotes(
   return { error: failed?.error ?? 'Please try again' }
 }
 
-// The one place a doctor shares structured documentation with a patient:
-// diagnosis/investigations/treatment after a VIRTUAL consultation, hospital-
-// linked or booked directly -- both go through the same route. All three
-// fields are optional; a doctor can save with only one filled in, or "skip"
-// entirely from the UI by never calling this at all.
+// The one place a doctor shares structured documentation with a patient, for
+// every visit type -- in-person, virtual and home visit, hospital-linked or
+// booked directly, all through the same route.
+//
+// presentingComplaints, diagnosis and treatmentPlan are required: the server
+// rejects the save without them, and "none" is an acceptable value for any of
+// them. The rest are optional. pastHistory/currentMedications are asked for on
+// home visits and virtual consultations, where the doctor has no clinic file
+// to hand -- the route accepts them on any visit type regardless.
 export interface ConsultationPlan {
+  presentingComplaints?: string
   diagnosis?: string
   investigations?: string
   treatmentPlan?: string
+  pastHistory?: string
+  currentMedications?: string
 }
 
 export async function saveConsultationPlan(
@@ -1192,8 +1163,17 @@ export async function assignAppointmentDoctor(appointmentId: string, doctorId: s
 // they're allowed to move themselves within their own urgency tier.
 export async function getQueuePositionBounds(appointmentId: string): Promise<
   {
-    ok: true; currentPosition: number | null; minPosition: number; maxPosition: number
+    ok: true; currentPosition: number | null; minPosition: number | null; maxPosition: number | null
     queueTotal: number | null; estimatedWait: number | null; status: string
+    /**
+     * No doctor assigned yet -- the normal state at an OPD. currentPosition,
+     * aheadOfYou and nowServing are all null; minPosition/maxPosition are the
+     * range the patient must land in once they are assigned, and estimatedWait
+     * is the average across the doctors who could take them.
+     */
+    unassigned: boolean
+    /** How many doctors that range was worked out from. 0 means no estimate. */
+    doctorsAvailable: number | null
     /** People genuinely in front of this patient, and how many of those are emergencies. */
     aheadOfYou: number | null; emergenciesAhead: number | null
     /** The number the doctor is with right now, or null between patients. */
@@ -1210,7 +1190,9 @@ export async function getQueuePositionBounds(appointmentId: string): Promise<
     const body = await res.json().catch(() => ({}))
     if (!res.ok) return { ok: false, error: body?.error ?? 'Failed to load queue position' }
     return {
-      ok: true, currentPosition: body.currentPosition, minPosition: body.minPosition, maxPosition: body.maxPosition,
+      ok: true, currentPosition: body.currentPosition ?? null,
+      minPosition: body.minPosition ?? null, maxPosition: body.maxPosition ?? null,
+      unassigned: body.unassigned === true, doctorsAvailable: body.doctorsAvailable ?? null,
       queueTotal: body.queueTotal ?? null, estimatedWait: body.estimatedWait, status: body.status,
       aheadOfYou: body.aheadOfYou ?? null, emergenciesAhead: body.emergenciesAhead ?? null,
       nowServing: body.nowServing ?? null,

@@ -17,7 +17,7 @@ import { getMyHospital } from '@queue/shared/lib/admin-api'
 
 const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '')
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const DOCTOR_COLORS = ['#5B9EFF', '#0F766E', '#A78BFA', '#EF9F27', '#FF8C42', '#F07070']
+const DOCTOR_COLORS = ['#5B9EFF', '#047857', '#A78BFA', '#EF9F27', '#FF8C42', '#F07070']
 
 interface ScheduleSlot { id: string; date: string; time: string; doc: string; patient: string; type: string; status: string; urgency: string }
 interface DoctorLite { id: string; full_name: string }

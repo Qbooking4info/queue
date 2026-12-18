@@ -5,6 +5,7 @@ import { Text } from '@queue/shared/components/ui/Typography'
 import { QUEUE_TAGLINE } from '../components/ui/QueueMark'
 import { MarkTile } from '../components/q/entry'
 import { entry } from '../theme/queueTokens'
+import { useTheme } from '../contexts/ThemeContext'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { haptics } from '../lib/haptics'
 
@@ -35,6 +36,9 @@ export function SplashScreen({
   secondaryLabel?: string
   showSecondary?: boolean
 }) {
+  // The ground is this app's accent -- teal, navy, jade or crimson. Everything
+  // over it stays white, which holds on all four.
+  const { entry: e } = useTheme()
   const reduced = useReducedMotion()
   // Opening sequence: the mark springs in with one soft glow ring, then the brand,
   // tagline and actions rise in. One-shot (never loops), and skipped under the OS
@@ -71,7 +75,7 @@ export function SplashScreen({
     // theme/queueTokens.ts. This used to be `t.splashBg`, which resolved to the
     // mark's own dark teal in light and to the page ground in dark, so the
     // first screen of the app looked like two different products.
-    <View style={[styles.root, { backgroundColor: entry.bg }]}>
+    <View style={[styles.root, { backgroundColor: e.bg }]}>
       {/* The splash is the entry teal in both themes, so light glyphs are the
           only legible option. Declarative rather than an imperative setter in
           an effect: the component re-asserts the style whenever this screen is
@@ -117,7 +121,7 @@ export function SplashScreen({
             so the old filled button was teal-on-teal and read as a text link. */}
         <TouchableOpacity onPress={() => { haptics.tap(); onGetStarted() }} activeOpacity={0.85} accessibilityRole="button"
           style={[styles.btnPrimary, { backgroundColor: entry.card }]}>
-          <Text style={[styles.btnPrimaryText, { color: entry.onLight }]}>{primaryLabel ?? 'Get started'}</Text>
+          <Text style={[styles.btnPrimaryText, { color: e.onLight }]}>{primaryLabel ?? 'Get started'}</Text>
         </TouchableOpacity>
         {showSecondary && (
           <TouchableOpacity onPress={() => { haptics.tap(); onSignIn() }} activeOpacity={0.7} accessibilityRole="button" style={styles.btnSecondary}>

@@ -189,7 +189,7 @@ export function HospitalDashboard() {
       </div>
 
       {canManageBedSpace && hospital && (
-        <BedSpaceCard hospitalId={hospital.id} status={hospital.bed_space_status ?? 'unknown'} updatedAt={hospital.bed_space_updated_at ?? null} />
+        <BedSpaceCard hospitalId={hospital.id} status={hospital.bed_space_status ?? 'unknown'} updatedAt={hospital.bed_space_updated_at ?? null} free={hospital.beds_free ?? null} total={hospital.beds_total ?? null} reminderMinutes={hospital.bed_space_reminder_minutes ?? undefined} />
       )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>

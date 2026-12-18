@@ -65,7 +65,7 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
 
   const { data: appt } = await db
     .from('appointments')
-    .select('hospital_id, patient_id, doctor_id, assigned_doctor_id, check_in_date, status, urgency, queue_position, estimated_wait')
+    .select('hospital_id, patient_id, doctor_id, assigned_doctor_id, clinic_id, check_in_date, status, urgency, queue_position, estimated_wait')
     .eq('id', id)
     .single()
   if (!appt || !appt.hospital_id) return Errors.notFound('Appointment')
@@ -80,7 +80,45 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
     return Errors.validation('Appointment is not currently in an active queue')
   }
   const doctorId = appt.doctor_id ?? appt.assigned_doctor_id
-  if (!doctorId || !appt.check_in_date) return Errors.validation('Appointment is not in an active queue')
+  if (!appt.check_in_date) return Errors.validation('Appointment is not in an active queue')
+
+  // No doctor yet. At an OPD that is the normal state -- "a doctor will be
+  // assigned when you arrive" is the model -- and it used to mean the patient
+  // was told nothing at all while standing in the waiting room. They cannot be
+  // given one number, because which doctor they land with decides it, but they
+  // can be given the range it must fall in and the average wait it implies.
+  // With three doctors holding 10, 15 and 20 patients: between 11th and 21st.
+  if (!doctorId) {
+    const { data: estRows, error: estError } = await db.rpc('estimate_unassigned_queue', {
+      p_hospital_id: appt.hospital_id,
+      p_check_in_date: appt.check_in_date,
+      p_clinic_id: appt.clinic_id ?? undefined,
+    })
+    if (estError) return Errors.internal(estError.message)
+    const est = (Array.isArray(estRows) ? estRows[0] : estRows) as {
+      doctors_considered: number | null
+      min_position: number | null
+      max_position: number | null
+      estimated_wait_min: number | null
+    } | null | undefined
+
+    return NextResponse.json({
+      // The shape the assigned case returns, with currentPosition null: the card
+      // reads `unassigned` and shows "between min and max" instead of one number.
+      unassigned: true,
+      currentPosition: null,
+      minPosition: est?.min_position ?? null,
+      maxPosition: est?.max_position ?? null,
+      doctorsAvailable: est?.doctors_considered ?? 0,
+      queueTotal: null,
+      aheadOfYou: null,
+      emergenciesAhead: null,
+      nowServing: null,
+      estimatedWait: est?.estimated_wait_min ?? null,
+      status: appt.status,
+      asOf: new Date().toISOString(),
+    })
+  }
 
   // Bounds of this appointment's own urgency tier. renumber_doctor_queue's ORDER BY
   // only ever splits the queue into TWO tiers -- (urgency='emergency') DESC --
@@ -146,6 +184,7 @@ async function handleGET(req: NextRequest, { params }: { params: Promise<{ id: s
   const maxPosition = tierOffset + (tierSize ?? 1)
 
   return NextResponse.json({
+    unassigned: false,
     currentPosition: appt.queue_position, minPosition, maxPosition,
     // queueTotal is everyone waiting on THIS doctor today, both urgency tiers, so the
     // patient can read "3 of 24". Deliberately not maxPosition: that's the bound of the

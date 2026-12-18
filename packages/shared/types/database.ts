@@ -2816,8 +2816,11 @@ export type Database = {
           ambulance_service_radius_m: number | null
           approval_mode: string | null
           avg_rating: number | null
+          bed_space_reminder_minutes: number
           bed_space_status: string
           bed_space_updated_at: string | null
+          beds_free: number | null
+          beds_total: number | null
           city: string
           clinic_model: string | null
           country: string | null
@@ -2865,8 +2868,11 @@ export type Database = {
           ambulance_service_radius_m?: number | null
           approval_mode?: string | null
           avg_rating?: number | null
+          bed_space_reminder_minutes?: number
           bed_space_status?: string
           bed_space_updated_at?: string | null
+          beds_free?: number | null
+          beds_total?: number | null
           city: string
           clinic_model?: string | null
           country?: string | null
@@ -2914,8 +2920,11 @@ export type Database = {
           ambulance_service_radius_m?: number | null
           approval_mode?: string | null
           avg_rating?: number | null
+          bed_space_reminder_minutes?: number
           bed_space_status?: string
           bed_space_updated_at?: string | null
+          beds_free?: number | null
+          beds_total?: number | null
           city?: string
           clinic_model?: string | null
           country?: string | null
@@ -4690,10 +4699,13 @@ export type Database = {
           date_of_birth: string | null
           doctor_code: string
           email: string
+          first_name: string | null
           full_name: string
           gender: string | null
           id: string
           is_verified: boolean | null
+          last_name: string | null
+          middle_name: string | null
           patient_code: string
           patient_id: string | null
           patient_number: string | null
@@ -4715,10 +4727,13 @@ export type Database = {
           date_of_birth?: string | null
           doctor_code: string
           email: string
+          first_name?: string | null
           full_name: string
           gender?: string | null
           id?: string
           is_verified?: boolean | null
+          last_name?: string | null
+          middle_name?: string | null
           patient_code: string
           patient_id?: string | null
           patient_number?: string | null
@@ -4740,10 +4755,13 @@ export type Database = {
           date_of_birth?: string | null
           doctor_code?: string
           email?: string
+          first_name?: string | null
           full_name?: string
           gender?: string | null
           id?: string
           is_verified?: boolean | null
+          last_name?: string | null
+          middle_name?: string | null
           patient_code?: string
           patient_id?: string | null
           patient_number?: string | null
@@ -5515,6 +5533,15 @@ export type Database = {
       emergency_directory_ttl_days: { Args: never; Returns: number }
       enablelongtransactions: { Args: never; Returns: string }
       equals: { Args: { geom1: unknown; geom2: unknown }; Returns: boolean }
+      estimate_unassigned_queue: {
+        Args: { p_check_in_date: string; p_clinic_id?: string; p_hospital_id: string }
+        Returns: {
+          doctors_considered: number
+          estimated_wait_min: number
+          max_position: number
+          min_position: number
+        }[]
+      }
       expire_locum_jobs: { Args: never; Returns: number }
       expire_overdue_searches: { Args: never; Returns: number }
       expire_stale_offers: { Args: never; Returns: number }

@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { Errors } from '@/lib/api-error'
 import { clinicOrFilter } from '@/lib/hospital-scope'
 import { safePatientName } from '@/lib/dashboard-utils'
+import { AUTH_CORS_HEADERS, corsOptions } from '@/lib/cors'
 
 /**
  * GET /api/virtual?from=YYYY-MM-DD&to=YYYY-MM-DD
@@ -19,7 +20,25 @@ type Row = {
   sessions: { status: string; started_at: string | null; ended_at: string | null; duration_secs: number | null }[] | null
 }
 
+// Called cross-origin by the Expo apps, which authenticate with a Bearer token.
+// An Authorization header is not CORS-safelisted, so even a GET is preflighted,
+// and a preflight answered without the Allow-* headers kills the real request
+// before it is sent -- the app sees a bare "Failed to fetch" with no status and
+// the server logs nothing. Same pattern as /api/ambulances.
+export async function OPTIONS() {
+  return corsOptions()
+}
+
+function withCors(res: NextResponse) {
+  for (const [k, v] of Object.entries(AUTH_CORS_HEADERS)) res.headers.set(k, v)
+  return res
+}
+
 export async function GET(req: NextRequest) {
+  return withCors(await handleGET(req))
+}
+
+async function handleGET(req: NextRequest) {
   const auth = await requireRole(['super_admin', 'hospital_admin', 'clinic_admin', 'front_desk'], req)
   if (auth instanceof NextResponse) return auth
   const { caller } = auth

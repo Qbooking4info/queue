@@ -55,6 +55,11 @@ async function handlePOST(req: NextRequest) {
           title: user.user_metadata?.title ?? null, gender: user.user_metadata?.gender ?? null,
           date_of_birth: user.user_metadata?.date_of_birth || null,
           country: user.user_metadata?.country ?? null, state: user.user_metadata?.state ?? null,
+          // The three name parts the app collected at sign-up (20261218000001).
+          // Trimmed to NULL when absent: the column CHECK wants at least one char.
+          first_name:  (user.user_metadata?.first_name  as string | undefined)?.trim() || null,
+          middle_name: (user.user_metadata?.middle_name as string | undefined)?.trim() || null,
+          last_name:   (user.user_metadata?.last_name   as string | undefined)?.trim() || null,
         } as never)
         .select('id').single()
       if (pErr) return Errors.internal(pErr.message)

@@ -1,8 +1,196 @@
 # Repair campaign — status
 
-**Last updated:** 2026-12-04 WAT · **Overall:** in progress · **Current batch:** 2 (critical security + safety) — code done, awaiting approval to apply migrations and deploy.
+**Last updated:** 2026-12-10 WAT · **Overall:** in progress · **Current batch:** 2 (critical security + safety) — code done, awaiting approval to apply migrations and deploy.
 
 ## RESUME HERE
+
+**2026-12-10 - "new row violates row-level security policy for care_plan_task_logs".**
+Reported from the patient app's floating care-plan prompt. Diagnosed, fixed, and
+**`20261210000001` IS APPLIED to production** with explicit approval.
+
+### The database is UTC and every user is WAT
+
+`keepOccurrence` sends `done_on` as the DEVICE's local date, which is right -- that is the
+day the dose belongs to. Both INSERT policies on `care_plan_task_logs` checked it with
+`done_on BETWEEN current_date - 1 AND current_date`, a **UTC** window. Nigeria is UTC+1, so
+between 00:00 and 01:00 WAT the phone has rolled over to the new day and the database has
+not: the app sends tomorrow's date by the server's reckoning, and RLS refuses the row.
+
+Measured on production at the moment it was reported, 2026-12-09 23:12 UTC:
+
+| | |
+|---|---|
+| `done_on` the phone sent | `2026-12-10` |
+| `current_date` (UTC) | `2026-12-09` |
+| `(now() at time zone 'Africa/Lagos')::date` | `2026-12-10` |
+| passes the old policy | **false** |
+| passes the new policy | **true** |
+
+One hour in twenty-four, every day, and the worst hour to lose -- somebody ticking a bedtime
+dose just after midnight is exactly who the feature is for. It is invisible to any daytime
+testing, which is why it shipped. The caregiver tick policy had the identical bug.
+
+### The fix
+
+`public.queue_today()` returns `(now() AT TIME ZONE 'Africa/Lagos')::date`. STABLE, and
+**not** SECURITY DEFINER: it reads the clock and touches no table, so there is no privilege
+to borrow. EXECUTE revoked from `PUBLIC`/`anon`, granted to `authenticated` and
+`service_role`. Both INSERT policies recreated against it.
+
+Nothing was widened. The window is still exactly "today or yesterday" -- counted where the
+patient lives. The two DELETE policies keep `current_date` on purpose: they are lower bounds
+only, and a device date runs at most a day *ahead* of UTC, never behind, so a lower bound is
+satisfied more easily rather than less. Same reasoning leaves `patient_readings`'
+`taken_on >= current_date - 7` and its `<= current_date + 1` check alone, the latter already
+carrying a day of slack.
+
+**Use `queue_today()` anywhere a date sent by a device is compared against "today".**
+
+### How it was applied, and verified
+
+`scripts/apply-one-migration.sh 20261210000001 --apply`, dry run first. It asks the database
+which migrations are pending and held `20261122000001` and `20261202000001` back -- both are
+still pending and were not sent.
+
+Before applying, the live policy expressions were dumped from `pg_policy` and matched their
+migration files exactly, so recreating them reverted no drift. After:
+
+- both INSERT policies contain `queue_today` and neither contains `CURRENT_DATE`
+- `queue_today` grants are `postgres=X | authenticated=X | service_role=X`
+
+The `--read-only` verify role (`supabase_read_only_user`) cannot call `queue_today()`, which
+is expected and harmless -- it is not an app role. The end-to-end confirmation is the patient
+tapping Done; the chain above is catalog fact plus the arithmetic, not a live insert.
+
+### Still pending, untouched
+
+`20261122000001` (booking window + fee stamp, needs `--include-all`) and `20261202000001`
+(hospital LGA). Both were explicitly held back.
+
+## Earlier
+
+**2026-12-09 - consultation and care-plan UX, seven requested changes.** Feature work.
+Nothing committed. No migrations; nothing here needs the database changed.
+
+All four apps typecheck. `packages/shared` jest: **227 passed, 19 suites** (was 193/17 --
+two new suites, 34 new tests). Both the doctor and patient apps were bundled from the
+running dev servers (HTTP 200, 9.4 MB / 10.0 MB) to prove every new module compiles.
+**Not** verified on a device or in a browser: there is no browser driver on this machine,
+so nothing below has been looked at, only typechecked, tested and bundled.
+
+### 1. The consultation screen opens in two stages
+
+`PatientConsultScreen` showed the clinical note fields before anyone had started the
+consultation. Findings, the diagnosis and the plan now appear only once it is under way
+(`showClinical`); before that the screen is the patient as they arrived -- who they are,
+why they came, vitals -- with a notice saying what opens when.
+
+Virtual visits are exempt, and not arbitrarily: `canStart` excludes them because the call
+screen is where a virtual consultation begins, so gating on `in_progress` would have locked
+a video consultation's notes behind a button that is not on the screen.
+
+### 2. Findings are no longer the same box as the plan
+
+The field labelled "Findings and plan" asked for both, which is how a treatment plan ended
+up as prose inside a note nothing downstream can read -- a pharmacy cannot dispense from a
+paragraph, a laboratory cannot attach a result to one, a patient cannot tick it off. It is
+now "Examination findings" and holds history and examination only. The plan is rows, on its
+own screen: medications, investigations, care-plan activities.
+
+### 3. Keyboard: one fix, 19 form screens, all four apps
+
+`Body` (components/q/kit.tsx) now grows its scroll content by the keyboard's height on
+Android, and defaults `keyboardShouldPersistTaps="handled"`.
+
+Why the padding and not KeyboardAvoidingView: Android has been edge-to-edge since SDK 54,
+so `adjustResize` in the manifest no longer shrinks the window. The app keeps its full
+height and the keyboard is drawn over the bottom of it, which made anything within a
+keyboard's height of the bottom not merely hidden but **impossible to scroll to** -- the
+content ended where the keyboard began. Android-only deliberately: the screens that need it
+already wrap `Body` in a KeyboardAvoidingView with `behavior="padding"` on iOS and
+`undefined` on Android, so iOS would otherwise pay for the keyboard twice.
+
+Every screen in the repo with a `TextInput` in a scroll view uses `Body` (checked: zero use
+a bare `ScrollView`), so this covers all of them. Sheets were fixed the same way on
+2026-12-07.
+
+### 4. Care-plan duration is a number and a unit
+
+Chips reading "2 weeks / 4 weeks / 8 weeks / 12 weeks / Ongoing" are now a number box plus
+a dropdown of days / weeks / months / Ongoing (`InlineSelect`, new in the kit).
+
+The arithmetic is in **`packages/shared/lib/carePlanDraft.ts`**, not beside the fields that
+render it, because the component file imports ThemeContext which imports AsyncStorage, which
+is a null native module under jest -- logic living next to the fields is logic that cannot
+be tested. Months are calendar months: 3 months from 15 March is 15 June, and 1 month from
+31 March is 30 April, clamped rather than rolled into May. 21 tests.
+
+`CarePlanFields.tsx` re-exports it all, and asserts with `satisfies`-style conditional types
+that `TaskDraft extends Schedule` and `DraftTaskPayload extends NewCarePlanTask`, so drift
+between the local shapes and the two real contracts is a compile error rather than a payload
+the server silently drops.
+
+### 5. The plan is one destination, and physical visits reach it
+
+`ConsultationPlanScreen` was effectively virtual-only in practice: the video call screen
+`replace`s into it when a call ends, while a physical visit reached it through a small
+secondary "Plan" button in the bottom bar or a row that only appeared once the consultation
+was already completed. It now has a labelled "The plan" row in the body of the consultation,
+and the bottom-bar button is gone -- two routes to one screen, one above the other, read as
+two destinations.
+
+The care plan is a **section inside it** rather than a separate screen. A consultation ends
+in one decision and splitting it across two destinations meant the care plan was the half
+that got skipped. `CarePlanComposeScreen` still exists and is still reachable from the
+appointment list; both render the same `CarePlanFields`, so a change lands in both or
+neither. One "Send to patient" saves the written fields and creates the care plan; if the
+care plan fails after the notes have saved, the alert says exactly that, because "could not
+save" there would read as though the whole plan was lost.
+
+### 6. Dropdowns that fill the fields in
+
+`packages/shared/lib/clinicalCatalog.ts`: 36 diagnoses with ICD-10 codes, 44 medications,
+46 investigations grouped into six, 29 care-plan activities grouped into six. Hidden
+`search` words carry brand and old names, so "septrin", "augmentin", "apollo", "waist pain"
+and "rvs" all find the right row; every term must match, in any order, so "amox 625" and
+"625 amox" both work.
+
+`PickSheet` is a bottom sheet, not a native picker, for two reasons: a native picker on
+Android shows one line at a time, useless for scanning forty for a half-remembered name;
+and a picker returns a value where this returns a whole row -- one tap on a drug fills the
+name, dose, frequency and duration at once.
+
+**The drug sheet carries a caution, and this needs a clinician's sign-off before it is
+used on real patients.** The regimens are the ordinary published adult ones, which is
+exactly what makes them safe to show a prescriber and unsafe to apply without one reading
+them: nothing in the app knows the patient's weight, kidney function, pregnancy status or
+allergies. The sheet says so above the list. Every field a pick fills stays editable.
+
+### 7. Care plans group and fold (patient app)
+
+`CarePlansScreen` printed one heading per plan, so two hospital plans meant "From your
+hospital" twice, reading as two sections rather than two plans from one place. Now one
+heading per source, and each plan folds (`Collapse`, new in the kit). One open at a time,
+the first open by default, and the open one survives a pull-to-refresh. A closed plan keeps
+`3/5 today` in its heading, so folding never hides whether anything is outstanding.
+
+### Also fixed, not asked for
+
+`PlanField` in `ConsultationPlanScreen` was declared inside the component, so it was a new
+component type on every render: React threw the `TextInput` away and mounted a replacement
+after each keystroke, and the field lost focus and shut the keyboard one character at a
+time. Hoisted to module scope. Nothing about it needed the closure.
+
+### Carried over, unchanged by this batch
+
+`care_plan_tasks.measure` would let "Check blood pressure" collect a reading instead of
+offering a tick box, and the catalogue already records which activity collects which
+measure. It is **not sent**: the column exists only in the unapplied `20261122000001`, and
+`/api/care-plans` whitelists task fields, so it would be dropped server-side without a word.
+A test asserts the omission so nobody "fixes" it into a silent no-op. Finishing it needs
+that migration plus a route change.
+
+## Earlier
 
 **2026-12-01 - booking for a patient from the staff side, and more than one live booking
 per hospital.** Feature work, not repair. Nothing committed. Two things were asked for,

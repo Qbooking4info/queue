@@ -280,7 +280,7 @@ export function DoctorVideoCallScreen({ navigation, route }: Props) {
       <View style={st.container}>
         <StatusBar barStyle="light-content" backgroundColor="#050d09" />
         <View style={st.center}>
-          <ActivityIndicator color="#0F766E" size="large" />
+          <ActivityIndicator color="#03254C" size="large" />
           <Text style={st.loadingText}>
             {phase === 'loading' ? 'Generating secure call token…' : 'Joining room…'}
           </Text>

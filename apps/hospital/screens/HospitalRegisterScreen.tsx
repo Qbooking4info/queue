@@ -4,6 +4,7 @@ import { Text } from '@queue/shared/components/ui/Typography'
 import { useTheme } from '@queue/shared/contexts/ThemeContext'
 import {
   Screen, AppBar, Body, Field, Notice, Btn, BottomBar,
+  NameFields, EMPTY_NAME, composeName, nameProblem, type PersonName,
 } from '@queue/shared/components/q'
 import { useAuth }  from '@queue/shared/contexts/AuthContext'
 import { supabase } from '@queue/shared/lib/supabase'
@@ -27,7 +28,7 @@ export function HospitalRegisterScreen({ navigation }: Props) {
   const { setPendingHospitalOnboarding } = useAuth()
 
   // Account
-  const [fullName,  setFullName]  = useState('')
+  const [name, setName] = useState<PersonName>(EMPTY_NAME)
   const [email,     setEmail]     = useState('')
   const [password,  setPassword]  = useState('')
   const [showPass,  setShowPass]  = useState(false)
@@ -39,7 +40,8 @@ export function HospitalRegisterScreen({ navigation }: Props) {
   const [error,   setError]   = useState('')
 
   function validate() {
-    if (!fullName.trim())  { setError('Enter your full name.'); return false }
+    const badName = nameProblem(name)
+    if (badName) { setError(badName); return false }
     if (!email.trim())     { setError('Enter your work email.'); return false }
     const missing = profileProblem(profile)
     if (missing) { setError(missing); return false }
@@ -64,7 +66,8 @@ export function HospitalRegisterScreen({ navigation }: Props) {
         email: email.trim().toLowerCase(),
         password,
         options: { data: {
-          full_name: fullName.trim(), registered_via: 'hospital_onboarding', accepted_terms_at: new Date().toISOString(),
+          full_name: composeName(name), registered_via: 'hospital_onboarding', accepted_terms_at: new Date().toISOString(),
+          first_name: name.first.trim(), middle_name: name.middle.trim(), last_name: name.last.trim(),
           title: profile.title, gender: profile.gender, date_of_birth: profile.dob, country: profile.country, state: profile.state.trim(),
           ...(referral ? { referral_code: cleanReferral(referral) } : {}),
         } },
@@ -103,14 +106,7 @@ export function HospitalRegisterScreen({ navigation }: Props) {
           {!!error && <Notice tone="red">{error}</Notice>}
 
           <View style={{ paddingHorizontal: 16, gap: 14 }}>
-            <Field
-              label="Full name"
-              value={fullName}
-              onChangeText={setFullName}
-              placeholder="Your full name"
-              autoCapitalize="words"
-              autoCorrect={false}
-            />
+            <NameFields value={name} onChange={setName} />
             <Field
               label="Work email"
               value={email}

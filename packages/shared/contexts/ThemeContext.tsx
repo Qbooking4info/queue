@@ -1,6 +1,9 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { queuePalettes, brand, dutyPalette, type QTokens, type DutyState } from '../theme/queueTokens'
+import {
+  queuePalettes, brand, dutyPalette, appPalettes, appEntry, APP_BRANDS,
+  type QTokens, type DutyState, type AppKey, type AppBrand, type EntryTokens,
+} from '../theme/queueTokens'
 
 // Structural scale, not color -- identical across both palettes on purpose, and
 // mirrored (same numeric values) in web/src/contexts/ThemeContext.tsx's own `scale`
@@ -166,6 +169,8 @@ export type ThemeId = keyof typeof themes
 export interface PalettePair { light: Theme; dark: Theme }
 
 export const V3_PALETTES: PalettePair = { light: clinical, dark: forest }
+/** The patient app's pair. Kept under the old name: it is what every call site
+ *  that predates per-app accents was asking for. */
 export const V4_PALETTES: PalettePair = { light: queuePalettes.paper, dark: queuePalettes.ink }
 
 const THEME_STORAGE_KEY = 'queue:theme'
@@ -195,16 +200,31 @@ interface ThemeCtx {
    * already been spent by the banner, so it does not pay for it twice.
    */
   dutyThemed: boolean
+  /** Which of the four apps this tree belongs to. */
+  app: AppKey
+  /** That app's identity: its accent, its mark colours, its name. */
+  brand: AppBrand
+  /** The full-bleed ground of splash / sign in / create account, in this app's
+   *  accent. Fixed in both themes -- see the note in theme/queueTokens.ts. */
+  entry: EntryTokens
 }
 
 const Ctx = createContext<ThemeCtx>({
   theme: clinical, themeId: 'clinical', mode: 'light',
   toggleTheme: () => {}, duty: 'on_duty', setDuty: () => {}, dutyThemed: false,
+  app: 'patient', brand: APP_BRANDS.patient, entry: appEntry('patient'),
 })
 
 interface ProviderProps {
   children: React.ReactNode
-  /** Defaults to the v3.1 pair (clinical/forest). */
+  /**
+   * Which app this is. It selects the accent -- teal, navy, jade or crimson --
+   * and with it the palette pair, the entry ground and the mark's colours.
+   * Prefer it to `palettes`: passing the app says what the tree is, where a
+   * palette pair only says what it currently looks like.
+   */
+  app?: AppKey
+  /** Overrides `app`. Defaults to the v3.1 pair (clinical/forest). */
   palettes?: PalettePair
   /** Which half to show before anything is stored. */
   defaultMode?: 'light' | 'dark'
@@ -216,7 +236,10 @@ interface ProviderProps {
   dutyPalettes?: boolean
 }
 
-export function ThemeProvider({ children, palettes = V3_PALETTES, defaultMode = 'light', dutyPalettes = false }: ProviderProps) {
+export function ThemeProvider({
+  children, app = 'patient', palettes, defaultMode = 'light', dutyPalettes = false,
+}: ProviderProps) {
+  const pair: PalettePair = palettes ?? appPalettes(app)
   const [mode, setMode] = useState<'light' | 'dark'>(defaultMode)
   // Deliberately not persisted. Duty is read back from the database on sign-in,
   // and a stored copy would let a phone come back amber after the doctor had
@@ -240,15 +263,18 @@ export function ThemeProvider({ children, palettes = V3_PALETTES, defaultMode = 
     setMode(prev => {
       const next = prev === 'dark' ? 'light' : 'dark'
       // MM6: Persist new theme preference
-      AsyncStorage.setItem(THEME_STORAGE_KEY, palettes[next].id).catch(() => {/* ignore storage errors */})
+      AsyncStorage.setItem(THEME_STORAGE_KEY, pair[next].id).catch(() => {/* ignore storage errors */})
       return next
     })
   }
 
-  const theme = dutyPalettes && duty !== 'on_duty' ? dutyPalette(mode, duty) : palettes[mode]
+  const theme = dutyPalettes && duty !== 'on_duty' ? dutyPalette(mode, duty, app) : pair[mode]
 
   return (
-    <Ctx.Provider value={{ theme, themeId: theme.id, mode, toggleTheme, duty, setDuty, dutyThemed: dutyPalettes }}>
+    <Ctx.Provider value={{
+      theme, themeId: theme.id, mode, toggleTheme, duty, setDuty, dutyThemed: dutyPalettes,
+      app, brand: APP_BRANDS[app], entry: appEntry(app),
+    }}>
       {children}
     </Ctx.Provider>
   )
@@ -279,12 +305,18 @@ export const useTheme = () => useContext(Ctx)
  * forced to on_duty because the duty washes are a clinician signal that has no
  * business re-tinting a sign-in form.
  */
-export function PinnedLightTheme({ children, palettes = V4_PALETTES }: { children: React.ReactNode; palettes?: PalettePair }) {
-  const theme = palettes.light
+export function PinnedLightTheme({ children, app = 'patient', palettes }: {
+  children: React.ReactNode
+  /** Same meaning as on ThemeProvider: which accent the card's controls take. */
+  app?: AppKey
+  palettes?: PalettePair
+}) {
+  const theme = (palettes ?? appPalettes(app)).light
   return (
     <Ctx.Provider value={{
       theme, themeId: theme.id, mode: 'light',
       toggleTheme: () => {}, duty: 'on_duty', setDuty: () => {}, dutyThemed: false,
+      app, brand: APP_BRANDS[app], entry: appEntry(app),
     }}>
       {children}
     </Ctx.Provider>

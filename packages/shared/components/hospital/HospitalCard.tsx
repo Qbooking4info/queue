@@ -45,6 +45,9 @@ export interface DisplayHospital {
   is_24_hours?:        boolean | null
   bed_space_status?:      BedSpaceStatus | null
   bed_space_updated_at?:  string | null
+  /** Emergency beds free now, and in total. null until the hospital has reported. */
+  beds_free?:             number | null
+  beds_total?:            number | null
 }
 
 interface Props { hospital: DisplayHospital; onPress: () => void; distanceKm?: number | null }

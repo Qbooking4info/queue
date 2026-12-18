@@ -437,14 +437,165 @@ export const entry: EntryTokens = {
   onLight: '#0E766D',
 }
 
+/* ──────────────────────────────────────────────────────────────────────────
+ * Per-app accents  (handoff `queue-app-themes`, 2026-12-14)
+ *
+ * The four apps stop sharing one teal. Everything else in the system -- every
+ * ground, every ink, every neutral, both reds, amber, green -- is identical
+ * across them; only the action colour moves, and it moves because the four
+ * audiences are different people in different rooms:
+ *
+ *     patient    teal   #0E766D   unchanged, and the colour of the brand
+ *     doctor     navy   #03254C   a clinical instrument, not a consumer app
+ *     hospital   jade   #047857   the operations desk, adjacent to the brand
+ *     ambulance  crimson #8E1230  a vehicle livery, read at speed
+ *
+ * Dark is not the same hue dimmed: a #03254C navy on a #0B1114 ground is
+ * invisible, so each dark accent is the hue lifted to a tint that carries on
+ * near-black, and `onPrimary` becomes the deep version. That inversion is the
+ * handoff's (doctor dark #7AA7E0 on #03254C, hospital #34D399 on #022C22,
+ * ambulance #F2788F on #4A0614); the tinted-surface values that go with them
+ * (`selSolid`, `onSel`) are not in the handoff and are derived here.
+ *
+ * The one thing to watch, and the reason this comment exists: the ambulance
+ * accent is a red. `redFill` (#C62F22) still means an emergency, and crimson
+ * is now an ordinary button. They are 45 degrees apart in hue and the crimson
+ * is much darker, but on a crew's phone in daylight that is a thinner margin
+ * than any other pair in the system. Triage red is never drawn as a plain
+ * button in that app for exactly this reason.
+ * ────────────────────────────────────────────────────────────────────────── */
+
+export type AppKey = 'patient' | 'doctor' | 'hospital' | 'ambulance'
+
+/** The colours of the drawn mark (components/ui/QueueMark.tsx). */
+export interface MarkColors {
+  /** The long horizontal arm: the queue. */
+  arm: string
+  /** The vertical bar that crosses it. */
+  bar: string
+  /** The two people already waiting, nearest the front last. */
+  queued: string
+  /** You. Never themed, never any other colour. */
+  you: string
+}
+
+export interface AppBrand {
+  key: AppKey
+  /** As it appears under the icon on a home screen. */
+  name: string
+  light: { primary: string; sel: string; selSolid: string; onSel: string }
+  dark: { primary: string; onPrimary: string; sel: string; selSolid: string; onSel: string }
+  /** The full-bleed ground of splash, sign in and create account. */
+  entry: string
+  mark: { light: MarkColors; dark: MarkColors; onAccent: MarkColors }
+  /** The launcher icon, for scripts/gen-app-icons.py. */
+  icon: { from: string; to: string; arm: string; queued: string }
+}
+
+export const APP_BRANDS: Record<AppKey, AppBrand> = {
+  patient: {
+    key: 'patient', name: 'Queue',
+    light: { primary: '#0E766D', sel: '#E6F3F1', selSolid: '#E6F3F1', onSel: '#56605D' },
+    dark:  { primary: '#2DD4BF', onPrimary: '#04211E', sel: 'rgba(45,212,191,0.13)',
+             selSolid: '#17302C', onSel: '#B4CCC7' },
+    entry: '#0E766D',
+    mark: {
+      light:    { arm: '#D6E5E3', bar: '#0E766D', queued: '#0E766D', you: '#FF7A59' },
+      dark:     { arm: '#1D4A45', bar: '#2DD4BF', queued: '#2DD4BF', you: '#FF7A59' },
+      onAccent: { arm: 'rgba(255,255,255,0.72)', bar: '#FFFFFF', queued: '#0E766D', you: '#FF7A59' },
+    },
+    icon: { from: '#13786F', to: '#0C5753', arm: '#D6E5E3', queued: '#0E766D' },
+  },
+  doctor: {
+    key: 'doctor', name: 'Queue Doctor',
+    light: { primary: '#03254C', sel: '#E6ECF5', selSolid: '#DAE3EF', onSel: '#03254C' },
+    dark:  { primary: '#7AA7E0', onPrimary: '#03254C', sel: 'rgba(122,167,224,0.13)',
+             selSolid: '#132840', onSel: '#B9CCE4' },
+    entry: '#03254C',
+    mark: {
+      light:    { arm: '#D7E1EE', bar: '#03254C', queued: '#03254C', you: '#FF7A59' },
+      dark:     { arm: '#1B3350', bar: '#7AA7E0', queued: '#7AA7E0', you: '#FF7A59' },
+      onAccent: { arm: 'rgba(255,255,255,0.72)', bar: '#FFFFFF', queued: '#03254C', you: '#FF7A59' },
+    },
+    icon: { from: '#0B3D75', to: '#03254C', arm: '#D7E1EE', queued: '#03254C' },
+  },
+  hospital: {
+    key: 'hospital', name: 'Queue Hospital',
+    light: { primary: '#047857', sel: '#E0F3EC', selSolid: '#D3EDE3', onSel: '#047857' },
+    dark:  { primary: '#34D399', onPrimary: '#022C22', sel: 'rgba(52,211,153,0.13)',
+             selSolid: '#0F2F26', onSel: '#A7D8C6' },
+    entry: '#047857',
+    mark: {
+      light:    { arm: '#D1EDE3', bar: '#047857', queued: '#047857', you: '#FF7A59' },
+      dark:     { arm: '#14402F', bar: '#34D399', queued: '#34D399', you: '#FF7A59' },
+      onAccent: { arm: 'rgba(255,255,255,0.72)', bar: '#FFFFFF', queued: '#047857', you: '#FF7A59' },
+    },
+    icon: { from: '#08946B', to: '#065F46', arm: '#D1EDE3', queued: '#065F46' },
+  },
+  ambulance: {
+    key: 'ambulance', name: 'Queue Ambulance',
+    light: { primary: '#8E1230', sel: '#F8E5E9', selSolid: '#F3D6DC', onSel: '#8E1230' },
+    dark:  { primary: '#F2788F', onPrimary: '#4A0614', sel: 'rgba(242,120,143,0.13)',
+             selSolid: '#3A1520', onSel: '#E8B9C3' },
+    entry: '#8E1230',
+    mark: {
+      light:    { arm: '#F3D6DC', bar: '#8E1230', queued: '#8E1230', you: '#FF7A59' },
+      dark:     { arm: '#4A1A26', bar: '#F2788F', queued: '#F2788F', you: '#FF7A59' },
+      onAccent: { arm: 'rgba(255,255,255,0.72)', bar: '#FFFFFF', queued: '#8E1230', you: '#FF7A59' },
+    },
+    icon: { from: '#A8162F', to: '#6B0A1D', arm: '#F3D6DC', queued: '#7A0C22' },
+  },
+}
+
+/** The base palette with one app's action colour swapped in. */
+function accented(q: QTokens, b: AppBrand, dark: boolean): QTokens {
+  const a = dark ? b.dark : b.light
+  return {
+    ...q,
+    primary: a.primary,
+    // `teal` is the handoff's name for the brand hue, which several components
+    // read directly. It moves with `primary` -- an app with a navy action
+    // colour and a teal anything is just a bug with a nice name.
+    teal: a.primary,
+    onPrimary: dark ? b.dark.onPrimary : '#FFFFFF',
+    sel: a.sel, selSolid: a.selSolid, onSel: a.onSel,
+  }
+}
+
+const APP_PALETTES: Record<AppKey, { light: ReturnType<typeof bridge>; dark: ReturnType<typeof bridge> }> = {
+  patient:   { light: paper, dark: ink },   // the base pair already is the patient's
+  doctor:    { light: bridge('paper-doctor',    accented(qLight, APP_BRANDS.doctor,    false), false),
+               dark:  bridge('ink-doctor',      accented(qDark,  APP_BRANDS.doctor,    true),  true) },
+  hospital:  { light: bridge('paper-hospital',  accented(qLight, APP_BRANDS.hospital,  false), false),
+               dark:  bridge('ink-hospital',    accented(qDark,  APP_BRANDS.hospital,  true),  true) },
+  ambulance: { light: bridge('paper-ambulance', accented(qLight, APP_BRANDS.ambulance, false), false),
+               dark:  bridge('ink-ambulance',   accented(qDark,  APP_BRANDS.ambulance, true),  true) },
+}
+
+export function appPalettes(app: AppKey) { return APP_PALETTES[app] }
+
+/**
+ * The entry ground for one app. Only `bg` and `onLight` move; the whites and
+ * alphas above them are measured against a mid-dark saturated ground and hold
+ * on all four (the darkest, navy #03254C, only improves them).
+ */
+export function appEntry(app: AppKey): EntryTokens {
+  const bg = APP_BRANDS[app].entry
+  return { ...entry, bg, onLight: bg }
+}
+
 export const queuePalettes = { paper, ink, paperBreak, paperOff, inkBreak, inkOff } as const
 
 /**
  * The palette an app should render in, given which half of the pair it is on
  * and what the person's duty state is.
  */
-export function dutyPalette(mode: 'light' | 'dark', duty: DutyState) {
+export function dutyPalette(mode: 'light' | 'dark', duty: DutyState, app: AppKey = 'patient') {
+  // The break and off-duty washes are deliberately NOT accented: amber and
+  // slate are the signal, and an app's own action colour showing through would
+  // be the one thing that still looked live on a screen whose whole point is
+  // that it is not.
   if (duty === 'on_break') return mode === 'dark' ? inkBreak : paperBreak
   if (duty === 'off_duty') return mode === 'dark' ? inkOff : paperOff
-  return mode === 'dark' ? ink : paper
+  return APP_PALETTES[app][mode]
 }

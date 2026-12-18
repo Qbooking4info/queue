@@ -8,7 +8,7 @@ import { supabase } from '@queue/shared/lib/supabase'
 import { readCache, writeCache } from '@queue/shared/lib/cache'
 import { haptics } from '@queue/shared/lib/haptics'
 import { showQueueNotification, clearQueueNotification } from '@queue/shared/lib/queueNotification'
-import { formatWait, formatAsOf, isWaitStale } from '@queue/shared/lib/waitTime'
+import { formatWait, formatAsOf, isWaitStale, formatDoctorsAvailable } from '@queue/shared/lib/waitTime'
 import { QueuePositionPicker } from '@queue/shared/components/QueuePositionPicker'
 import {
   Screen, AppBar, Body, Card, Journey, StatStrip, Stat, Notice, Btn, BottomBar,
@@ -59,6 +59,12 @@ export function LiveQueueScreen({ navigation, route }: Props) {
   const [ahead, setAhead] = useState<number | null>(null)
   const [emergencies, setEmergencies] = useState<number | null>(null)
   const [nowServing, setNowServing] = useState<number | null>(null)
+  // No doctor assigned yet -- the normal state at an OPD. The big number is
+  // then a range, because which doctor this patient lands with decides it.
+  const [unassigned, setUnassigned] = useState(false)
+  const [minPosition, setMinPosition] = useState<number | null>(null)
+  const [maxPosition, setMaxPosition] = useState<number | null>(null)
+  const [doctorsAvailable, setDoctorsAvailable] = useState<number | null>(null)
   const [queueTotal, setQueueTotal] = useState<number | null>(null)
   const [wait, setWait] = useState<number | null>(null)
   const [asOf, setAsOf] = useState<string | null>(null)
@@ -81,6 +87,10 @@ export function LiveQueueScreen({ navigation, route }: Props) {
       setAhead(b.aheadOfYou)
       setEmergencies(b.emergenciesAhead)
       setNowServing(b.nowServing)
+      setUnassigned(b.unassigned)
+      setMinPosition(b.minPosition)
+      setMaxPosition(b.maxPosition)
+      setDoctorsAvailable(b.doctorsAvailable)
       setQueueTotal(b.queueTotal)
       setWait(b.estimatedWait)
       setAsOf(b.asOf)
@@ -160,6 +170,11 @@ export function LiveQueueScreen({ navigation, route }: Props) {
   const checkedIn = appt.status === 'checked_in' || appt.status === 'in_progress'
   const withDoctor = appt.status === 'in_progress'
   const stale = isWaitStale(asOf)
+  // "11–21" rather than one number: the range the patient must land in once a
+  // doctor is assigned. null when no doctor is on duty to reason about.
+  const rangeText = unassigned && minPosition != null && maxPosition != null
+    ? (minPosition === maxPosition ? String(minPosition) : `${minPosition}–${maxPosition}`)
+    : null
   const waitText = formatWait(wait)
   // formatWait returns a sentence ("About 20-25 min"); the figure strip wants
   // the band on its own with "min" as a separate unit.
@@ -180,12 +195,25 @@ export function LiveQueueScreen({ navigation, route }: Props) {
         {checkedIn ? (
           <>
             <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 18, paddingHorizontal: 20, paddingBottom: 16 }}>
-              <View>
-                <Text style={{ fontSize: 12, fontWeight: '600', color: t.q.ink60 }}>Your number</Text>
-                <Text accessibilityLiveRegion="polite"
-                  style={[{ fontSize: 72, lineHeight: 76, fontWeight: '800', letterSpacing: -2.9, color: t.q.ink }, NUMS]}>
-                  {appt.queue_position ?? '—'}
+              <View style={{ flexShrink: 1 }}>
+                <Text style={{ fontSize: 12, fontWeight: '600', color: t.q.ink60 }}>
+                  {unassigned && rangeText ? 'Your number will be' : 'Your number'}
                 </Text>
+                <Text accessibilityLiveRegion="polite"
+                  style={[{
+                    // A range needs two numbers and a dash in the space one
+                    // number had, so it is set smaller rather than clipped.
+                    fontSize: unassigned && rangeText ? 40 : 72,
+                    lineHeight: unassigned && rangeText ? 46 : 76,
+                    fontWeight: '800', letterSpacing: -2.9, color: t.q.ink,
+                  }, NUMS]}>
+                  {appt.queue_position ?? (unassigned ? rangeText ?? '—' : '—')}
+                </Text>
+                {unassigned && (
+                  <Text style={{ fontSize: 11, color: t.q.ink60 }}>
+                    {formatDoctorsAvailable(doctorsAvailable) ?? 'waiting for a doctor to be assigned'}
+                  </Text>
+                )}
               </View>
               <View style={{ borderLeftWidth: 1, borderLeftColor: t.q.line, paddingLeft: 16, paddingBottom: 8 }}>
                 {/* The number on the waiting-room board. This is checkable
@@ -206,11 +234,15 @@ export function LiveQueueScreen({ navigation, route }: Props) {
 
             <StatStrip>
               <Stat
-                label="Ahead of you"
-                value={withDoctor ? '0' : ahead ?? '—'}
-                note={emergencies && emergencies > 0
-                  ? `${emergencies} brought forward`
-                  : queueTotal != null ? `${queueTotal} in today's queue` : undefined}
+                label={unassigned ? 'Ahead of you' : 'Ahead of you'}
+                value={withDoctor ? '0' : unassigned
+                  ? (minPosition != null ? `${minPosition - 1}+` : '—')
+                  : ahead ?? '—'}
+                note={unassigned
+                  ? 'at best — the shortest queue on duty'
+                  : emergencies && emergencies > 0
+                    ? `${emergencies} brought forward`
+                    : queueTotal != null ? `${queueTotal} in today's queue` : undefined}
               />
               <Stat label="Your wait" value={withDoctor ? 'Now' : waitBand} unit={withDoctor ? undefined : waitUnit}
                 note={withDoctor ? 'you are with the doctor' : 'estimated, never under-promised'} />

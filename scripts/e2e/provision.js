@@ -6,7 +6,13 @@ const { createClient } = require('/Users/apple/queue/web/node_modules/@supabase/
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY,
   { auth: { autoRefreshToken: false, persistSession: false } })
 
-const PASS      = 'QueueE2E!2026'
+// Read from the environment, never hardcoded: this file is tracked, and a
+// password committed once stays in the history even after it is deleted.
+const PASS = process.env.QUEUE_E2E_PASSWORD
+if (!PASS) {
+  console.error('Set QUEUE_E2E_PASSWORD (the shared e2e account password) and run again.')
+  process.exit(2)
+}
 const HOSPITAL  = 'be074fb6-8664-4ff8-a39f-405c3fa3035a'   // Queue OPD
 const SPECIALTY = 'db44077a-b4ec-4ce4-b34c-010b729ffdfc'   // General Practice
 const PROVIDER  = '4102c8af-1e57-4dbd-baff-783bd248ac95'   // existing ambulance provider

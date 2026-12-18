@@ -21,16 +21,39 @@ function mockDb() {
     updates,
     from: vi.fn((table: string) => {
       const b: Record<string, unknown> = {}
-      ;['select', 'eq', 'in', 'not', 'lt', 'order', 'limit'].forEach(m => { b[m] = vi.fn(() => b) })
-      b.update = vi.fn((row: Record<string, unknown>) => { updates.push({ table, row }); return b })
       // Only the payments listing resolves to rows; the guarded updates return one.
+      //
+      // `appointments` resolves EMPTY on purpose. These tests are about the
+      // settling loop, and the same handler also runs releaseUnpaidHolds, which
+      // queries appointments for 45-minute-old pending holds. Handing that query
+      // the payment rows above invented holds that do not exist, and the refunds
+      // they triggered showed up as payment writes the settling assertions never
+      // expected. A hospital with no stale holds is the scenario under test.
       b.then = (ok: (v: unknown) => unknown) => Promise.resolve(
-        table === 'payments' && !updates.length
-          ? { data: stale.current, error: null }
-          : { data: [{ id: 'pay-1' }], error: null },
+        table === 'appointments' && !updates.length
+          ? { data: [], error: null }
+          : table === 'payments' && !updates.length
+            ? { data: stale.current, error: null }
+            : { data: [{ id: 'pay-1' }], error: null },
       ).then(ok)
-      b.select = vi.fn(() => b)
-      return b
+
+      // Every PostgREST filter resolves to the same chainable builder, created on
+      // demand. Listing them by hand is what broke this file: the route grew a
+      // .neq('urgency', 'emergency') in releaseUnpaidHolds and a .single() in
+      // executeRefund, and each threw "not a function" and took all five settling
+      // tests down while the production code was perfectly correct. Terminators
+      // (single, maybeSingle) work because the builder is itself thenable.
+      const proxy: Record<string, unknown> = new Proxy(b, {
+        get(target, prop, recv) {
+          if (typeof prop !== 'string' || prop in target) return Reflect.get(target, prop, recv)
+          const fn = prop === 'update'
+            ? vi.fn((row: Record<string, unknown>) => { updates.push({ table, row }); return proxy })
+            : vi.fn(() => proxy)
+          target[prop] = fn
+          return fn
+        },
+      })
+      return proxy
     }),
   }
 }

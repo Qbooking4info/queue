@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import { View, RefreshControl } from 'react-native'
 import { Text } from '@queue/shared/components/ui/Typography'
 import { useFocusEffect } from '@react-navigation/native'
@@ -20,6 +20,9 @@ import {
 
 const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '')
 // Same rule as the web banner (useInboundAmbulances): heading here, still live.
+/** How many doctors the home page lists before the rest go behind "See all". */
+const DOCTOR_PREVIEW = 3
+
 const LIVE = new Set(['matched', 'en_route_to_patient', 'on_scene', 'transporting', 'arrived_at_destination'])
 
 /** Inbound ambulances, via the route the ambulance desk uses. Quiet on failure. */
@@ -70,6 +73,7 @@ export function AdminDashboardScreen({ navigation }: { navigation: any }) {
   const [refreshing, setRefreshing] = useState(false)
   const [inbound, setInbound] = useState<{ count: number; soonestEta: number | null }>({ count: 0, soonestEta: null })
   const [approvals, setApprovals] = useState<{ count: number; oldestMins: number | null }>({ count: 0, oldestMins: null })
+  const [showAllDoctors, setShowAllDoctors] = useState(false)
   const unreadMessages = useUnreadMessages('hospital')
 
   const hospitalId = staffProfile?.hospitalId
@@ -134,6 +138,19 @@ export function AdminDashboardScreen({ navigation }: { navigation: any }) {
 
   const today = hours?.find(h => h.day === new Date().getDay())
   const onDutyCount = doctors.filter(d => d.availability_status === 'on_duty').length
+
+  // The home page shows the few doctors that matter now -- on duty first, busiest
+  // first within that -- and keeps the rest behind one tap. A 40-doctor hospital
+  // should not have to scroll past all of them to reach today's bookings.
+  const sortedDoctors = useMemo(() => {
+    const rank = (s: string | null) => (s === 'on_duty' ? 0 : s === 'on_break' ? 1 : 2)
+    return [...doctors].sort((a, b) => {
+      const r = rank(a.availability_status) - rank(b.availability_status)
+      if (r !== 0) return r
+      return (waitingByDoctor[b.id] ?? 0) - (waitingByDoctor[a.id] ?? 0)
+    })
+  }, [doctors, waiting])
+  const visibleDoctors = showAllDoctors ? sortedDoctors : sortedDoctors.slice(0, DOCTOR_PREVIEW)
 
   return (
     <Screen>
@@ -249,8 +266,8 @@ export function AdminDashboardScreen({ navigation }: { navigation: any }) {
           <Card>
             <Row
               icon="bed-outline"
-              title="Ward & triage capacity"
-              sub="What you are telling patients and crews about bed space"
+              title="Emergency bed space"
+              sub="The number of free beds patients and crews are shown"
               chevron
               onPress={() => navigation.navigate('Beds')}
             />
@@ -273,7 +290,7 @@ export function AdminDashboardScreen({ navigation }: { navigation: any }) {
             </Card>
           ) : (
             <Card>
-              {doctors.map((d, i) => {
+              {visibleDoctors.map((d, i) => {
                 const av = AVAILABILITY[d.availability_status] ?? AVAILABILITY.on_duty
                 const n = waitingByDoctor[d.id] ?? 0
                 return (
@@ -289,6 +306,18 @@ export function AdminDashboardScreen({ navigation }: { navigation: any }) {
                   </View>
                 )
               })}
+              {doctors.length > DOCTOR_PREVIEW && (
+                <View>
+                  <Hair />
+                  <Row
+                    icon={showAllDoctors ? 'chevron-up-outline' : 'people-outline'}
+                    iconTone="neutral"
+                    title={showAllDoctors ? 'Show fewer' : `See all ${doctors.length} doctors`}
+                    sub={showAllDoctors ? null : `${doctors.length - DOCTOR_PREVIEW} more on the list`}
+                    onPress={() => setShowAllDoctors(v => !v)}
+                  />
+                </View>
+              )}
             </Card>
           )}
 

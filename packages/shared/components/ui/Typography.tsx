@@ -11,11 +11,22 @@ import {
   PlusJakartaSans_400Regular, PlusJakartaSans_500Medium, PlusJakartaSans_600SemiBold,
   PlusJakartaSans_700Bold, PlusJakartaSans_800ExtraBold,
 } from '@expo-google-fonts/plus-jakarta-sans'
+import {
+  JetBrainsMono_400Regular, JetBrainsMono_600SemiBold, JetBrainsMono_700Bold,
+} from '@expo-google-fonts/jetbrains-mono'
 
-/** Pass to expo-font's useFonts() in each app's root. */
+/**
+ * Pass to expo-font's useFonts() in each app's root.
+ *
+ * Three weights of JetBrains Mono, not the eight the package ships: 400, 600
+ * and 700 are the only ones the kit asks for (`Mono` defaults to 600), and each
+ * face is a file in the bundle. Adding the other five would cost about 300 KB
+ * per app to serve weights nothing draws.
+ */
 export const QUEUE_FONTS = {
   PlusJakartaSans_400Regular, PlusJakartaSans_500Medium, PlusJakartaSans_600SemiBold,
   PlusJakartaSans_700Bold, PlusJakartaSans_800ExtraBold,
+  JetBrainsMono_400Regular, JetBrainsMono_600SemiBold, JetBrainsMono_700Bold,
 }
 
 const FAMILY: Record<string, string> = {

@@ -18,7 +18,7 @@ import { View, ActivityIndicator } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { StatusBar } from 'expo-status-bar'
 
-import { ThemeProvider, useTheme, V4_PALETTES } from '@queue/shared/contexts/ThemeContext'
+import { ThemeProvider, useTheme } from '@queue/shared/contexts/ThemeContext'
 import { useQueueFonts } from '@queue/shared/hooks/useQueueFonts'
 import { AppLoading } from '@queue/shared/components/ui/AppLoading'
 import { AppLockGate } from '@queue/shared/components/AppLock'
@@ -339,7 +339,7 @@ function App() {
   // up and reads as a crash.
   if (!fontsReady) return <AppLoading />
   return (
-    <ThemeProvider palettes={V4_PALETTES} defaultMode="light">
+    <ThemeProvider app="patient" defaultMode="light">
       <AlertProvider>
         <AuthProvider>
           <LocationProvider>

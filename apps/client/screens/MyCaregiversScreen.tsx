@@ -6,7 +6,7 @@ import { Alert } from '@queue/shared/contexts/AlertContext'
 import { useTheme } from '@queue/shared/contexts/ThemeContext'
 import { haptics } from '@queue/shared/lib/haptics'
 import {
-  Screen, AppBar, Body, Card, CardLabel, Hair, SectionHead, Row, Btn, Empty, Sheet, Notice, MONO,
+  Screen, AppBar, Body, Card, CardLabel, Hair, SectionHead, Row, Btn, Empty, Sheet, Notice, mono,
 } from '@queue/shared/components/q'
 import {
   listMyCaregivers, inviteAssignment, respondToAssignment, endAssignment, setAssignmentScope,
@@ -229,7 +229,7 @@ function AddCaregiverSheet({ onClose, onDone }: { onClose: () => void; onDone: (
           style={{
             borderWidth: 1, borderColor: t.q.line, backgroundColor: t.q.field,
             borderRadius: 12, paddingHorizontal: 14, paddingVertical: 14,
-            fontFamily: MONO, fontSize: 24, fontWeight: '700', letterSpacing: 6,
+            ...mono('700'), fontSize: 24, letterSpacing: 6,
             textAlign: 'center', color: t.q.ink,
           }}
           accessibilityLabel="Their Caregiver ID"
