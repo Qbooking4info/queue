@@ -95,11 +95,19 @@ export function LoginScreen({ navigation, route }: Props) {
               unchanged on a white card inside a screen that may be dark. */}
           <EntryCard style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 16 }}>
             <View style={{ gap: 14 }}>
+              {/* Deliberately "Email", not "Phone or email". signIn() ends at
+                  supabase.auth.signInWithPassword({ email, password }), which
+                  has no phone path, so a phone number typed here could only
+                  ever come back as a failed sign-in with no clue why. Asking
+                  for the thing that works beats offering one that doesn't --
+                  "Forgot password" below already says "email address". If
+                  phone sign-in is wanted it is real work (Supabase phone auth,
+                  or a phone -> email lookup), not a label. */}
               <Field
-                label="Phone or email"
+                label="Email"
                 value={email}
                 onChangeText={setEmail}
-                placeholder="+234 812 345 6789"
+                placeholder="you@example.com"
                 keyboardType="email-address"
                 autoCapitalize="none"
                 autoCorrect={false}

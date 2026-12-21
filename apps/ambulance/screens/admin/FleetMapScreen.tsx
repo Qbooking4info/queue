@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { View, ActivityIndicator, ScrollView } from 'react-native'
 import { useTheme } from '@queue/shared/contexts/ThemeContext'
 import { supabase } from '@queue/shared/lib/supabase'
+import { humanAge } from '@queue/shared/lib/humanAge'
 import { subscribeToUnitLocation, getUnitLocation } from '@queue/shared/lib/ambulance-api'
 import { HospitalsMap } from '@queue/shared/components/map/HospitalsMap'
 import type { MyUnit } from '@queue/shared/lib/crew-api'
@@ -131,7 +132,10 @@ export function FleetMapScreen() {
 
           <ScrollView style={{ maxHeight: 190 }} contentContainerStyle={{ paddingBottom: 8 }}>
             <Card>
-              {withPos.map(({ unit, isLive }, i) => (
+              {withPos.map(({ unit, isLive }, i) => {
+                // A unit parked since last month read "last fix 6006167s ago".
+                const age = humanAge(unit.seconds_since_ping)
+                return (
                 <View key={unit.ambulance_id}>
                   {i > 0 && <Hair />}
                   <Row
@@ -141,13 +145,14 @@ export function FleetMapScreen() {
                       : unit.on_duty ? 'time-outline' : 'moon-outline'}
                     iconTone={isLive ? (unit.visible_to_dispatch ? 'green' : 'amber') : 'neutral'}
                     title={unit.call_sign ?? unit.plate_number}
-                    sub={unit.seconds_since_ping != null ? `last fix ${unit.seconds_since_ping}s ago` : 'never reported'}
+                    sub={age ? `last fix ${age}` : 'never reported'}
                     pill={isLive
                       ? (unit.visible_to_dispatch ? 'Moving' : 'Stale')
                       : unit.on_duty ? 'No signal' : 'Home base'}
                     pillTone={isLive ? (unit.visible_to_dispatch ? 'green' : 'amber') : 'neutral'} />
                 </View>
-              ))}
+                )
+              })}
             </Card>
           </ScrollView>
         </>

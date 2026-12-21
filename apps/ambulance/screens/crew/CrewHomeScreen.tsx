@@ -8,6 +8,7 @@ import { Alert } from '@queue/shared/contexts/AlertContext'
 import * as ExpoLocation from 'expo-location'
 import { useTheme } from '@queue/shared/contexts/ThemeContext'
 import { haptics } from '@queue/shared/lib/haptics'
+import { humanAge } from '@queue/shared/lib/humanAge'
 import { startConversation } from '@queue/shared/lib/chat'
 import {
   getMyPendingOffers, getMyActiveJob, respondToOffer, updateJobStatus, completeJob, getDestinationOptions, setDestination,
@@ -714,8 +715,12 @@ export function CrewHomeScreen() {
                   <Hair />
                   <View style={{ paddingVertical: 2 }}>
                     <DetailLine label="Care tier" value={u.vehicle_tier} />
+                    {/* A unit in this list may have been quiet for weeks, and
+                        raw seconds ("6006167s ago") hide exactly the thing the
+                        crew needs to spot. The live figures during a run stay
+                        in seconds -- see the Stat strip above. */}
                     <DetailLine label="Last fix"
-                      value={u.seconds_since_ping != null ? `${u.seconds_since_ping}s ago` : 'never'} />
+                      value={humanAge(u.seconds_since_ping) ?? 'never'} />
                     {/* Only on the unit this phone is actually pinging for: the
                         accuracy is this device's, so showing it against a second
                         unit the crew merely has access to would be a lie about
