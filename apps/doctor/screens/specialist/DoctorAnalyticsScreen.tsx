@@ -179,13 +179,13 @@ export function DoctorAnalyticsScreen({ navigation }: Props) {
           ) : (
             <>
               <Card style={{ marginTop: 12 }}>
-                <StatStrip>
+                <StatStrip flat>
                   <Stat label="Total visits" value={stats.total} note="booked" />
                   <Stat label="Patients seen" value={stats.uniquePatients} note="unique people" />
                   <Stat label="Show-up" value={`${showUp}%`} note={`${stats.completed} completed`} last />
                 </StatStrip>
                 <Hair inset={0} />
-                <StatStrip>
+                <StatStrip flat>
                   <Stat label="No-show" value={stats.noShow} tone={stats.noShow > 0 ? 'amber' : undefined} note="did not arrive" />
                   <Stat label="Cancelled" value={stats.cancelled} note="called off" />
                   <Stat label="Upcoming" value={stats.open} note="still to happen" last />
@@ -194,7 +194,7 @@ export function DoctorAnalyticsScreen({ navigation }: Props) {
 
               <SectionHead title="How long people wait" />
               <Card>
-                <StatStrip>
+                <StatStrip flat>
                   <Stat label="Avg patient wait" value={fmtMinutes(stats.avgWaitMinutes)}
                     note="check-in to called" />
                   <Stat label="Avg consultation" value={fmtMinutes(stats.avgConsultMinutes)}

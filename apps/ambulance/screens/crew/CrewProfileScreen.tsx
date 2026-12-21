@@ -98,7 +98,7 @@ export function CrewProfileScreen() {
 
         {!!stats && (
           <Card>
-            <StatStrip>
+            <StatStrip flat>
               <Stat label="Runs completed" value={stats.jobs_completed} note="handed over" />
               <Stat label="Avg to scene"
                 value={stats.avg_arrival_secs != null ? Math.round(stats.avg_arrival_secs / 60) : '—'}

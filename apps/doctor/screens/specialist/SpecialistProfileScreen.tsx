@@ -123,7 +123,7 @@ export function SpecialistProfileScreen({ navigation }: Props) {
           </Card>
 
           <Card>
-            <StatStrip>
+            <StatStrip flat>
               <Stat label="Today" value={stats.today}
                 onPress={navigation ? () => navigation.navigate('Queue') : undefined} />
               <Stat label="This month" value={stats.thisMonth} note="booked" />

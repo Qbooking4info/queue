@@ -185,7 +185,7 @@ export function StaffAnalyticsScreen({ navigation }: Props) {
               number would quietly report income the hospital never received. */}
           <SectionHead title="Money" />
           <Card>
-            <StatStrip>
+            <StatStrip flat>
               <Stat label="Earned" value={money(stats.revenue ?? null)}
                 note="completed appointments" />
               {stats.collected
@@ -197,7 +197,7 @@ export function StaffAnalyticsScreen({ navigation }: Props) {
             {!!stats.collected && (stats.collected.refunded > 0 || stats.collected.payout > 0) && (
               <>
                 <Hair inset={0} />
-                <StatStrip>
+                <StatStrip flat>
                   <Stat label="Your payout" value={money(stats.collected.payout)} note="after platform fee" />
                   <Stat label="Refunded" value={money(stats.collected.refunded)}
                     tone={stats.collected.refunded > 0 ? 'amber' : undefined}

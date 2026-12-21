@@ -99,7 +99,7 @@ function Gallery() {
             sub="Visit a clinic and hold your place in the queue" meta="From ₦7,500"
             selected={kind === 'hospital'} onPress={() => setKind('hospital')} />
           <ChoiceCard icon="videocam-outline" title="Online consultation"
-            sub="Video, audio or chat with a doctor" meta="From ₦3,500"
+            sub="Video or chat with a doctor" meta="From ₦3,500"
             selected={kind === 'online'} onPress={() => setKind('online')} />
           <ChoiceCard icon="heart-outline" title="Request a caregiver"
             sub="A nurse or carer for support at home" meta="From ₦15,000 a day"

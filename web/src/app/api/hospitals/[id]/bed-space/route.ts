@@ -88,6 +88,22 @@ async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id:
     if (total === 0) return Errors.validation('Total beds must be at least 1')
     update.beds_free  = free
     update.beds_total = total
+    // Stamp the answer here rather than leaving it to the trigger.
+    //
+    // hospitals_derive_bed_space (20261213000003) only moves
+    // bed_space_updated_at when beds_free or beds_total actually CHANGE. But
+    // the timestamp means "when did the desk last answer", not "when did the
+    // number last move", and the commonest answer in a real hospital is "still
+    // 3 of 12". Re-confirming an unchanged count left the timestamp stale, so
+    // the prompt -- which has no close button by design -- decided it was still
+    // due and reopened the instant it was saved. A desk whose ward happened not
+    // to change could not get past it, and could not reach Settings to sign
+    // out either: the whole app was bricked by a successful 200.
+    //
+    // The trigger still wins whenever the counts do change (it sets now() in
+    // BEFORE UPDATE), which is the same value, so this only adds the no-change
+    // case it deliberately skips.
+    update.bed_space_updated_at = new Date().toISOString()
   }
 
   if (Object.keys(update).length === 0) {

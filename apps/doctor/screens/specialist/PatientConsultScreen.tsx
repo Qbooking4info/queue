@@ -345,7 +345,7 @@ export function PatientConsultScreen({ navigation, route }: Props) {
             : 'Vitals'} />
           {canRecordVitals ? (
             <Card>
-              <StatStrip>
+              <StatStrip flat>
                 <Stat label="BP" value={bpSys && bpDia ? `${bpSys}/${bpDia}` : '—'} unit={bpSys && bpDia ? 'mmHg' : undefined} />
                 <Stat label="Blood sugar" value={bSugar || '—'} unit={bSugar ? 'mg/dL' : undefined} />
                 <Stat label="BMI" value={bmi ?? '—'} note={weight ? `${weight} kg` : 'no weight'} last />

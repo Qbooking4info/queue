@@ -149,7 +149,7 @@ export function LocumJobScreen({ navigation, route }: Props) {
               pill={closed ? (job.status === 'filled' ? 'Filled' : 'Closed') : job.employment_type === 'full_time' ? 'Employment' : 'Locum'}
               pillTone={closed ? 'neutral' : 'teal'} />
             <Hair inset={0} />
-            <StatStrip>
+            <StatStrip flat>
               <Stat label="Rate" value={money(job.rate_per_hour)} note="per hour" />
               {job.total_amount != null
                 ? <Stat label="Total" value={money(job.total_amount)} note={`${job.hours} hours`} last />

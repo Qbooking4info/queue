@@ -152,7 +152,11 @@ export function BedSpacePrompt() {
     haptics.success()
     setFailures(0)
     setSnoozedUntil(null)
-    setUpdatedAt(body.bed_space_updated_at ?? new Date().toISOString())
+    // Deliberately now(), not body.bed_space_updated_at: the desk HAS just
+    // answered, so the prompt is satisfied whatever the row says. Trusting the
+    // returned timestamp is what kept this modal up after a 200 when the count
+    // had not changed -- see the matching note in the route.
+    setUpdatedAt(new Date().toISOString())
   }
 
   async function pickInterval(minutes: number) {

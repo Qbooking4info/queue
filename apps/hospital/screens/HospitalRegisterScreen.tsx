@@ -3,20 +3,32 @@ import { View, KeyboardAvoidingView } from 'react-native'
 import { Text } from '@queue/shared/components/ui/Typography'
 import { useTheme } from '@queue/shared/contexts/ThemeContext'
 import {
-  Screen, AppBar, Body, Field, Notice, Btn, BottomBar,
-  NameFields, EMPTY_NAME, composeName, nameProblem, type PersonName,
+  Screen, AppBar, Body, Field, Notice, Btn, BottomBar, Chip, CardLabel,
 } from '@queue/shared/components/q'
 import { useAuth }  from '@queue/shared/contexts/AuthContext'
 import { supabase } from '@queue/shared/lib/supabase'
 import { haptics }  from '@queue/shared/lib/haptics'
-import { ProfileFields, EMPTY_PROFILE, profileProblem, type ProfileValues } from '@queue/shared/components/ui/ProfileFields'
+import {
+  OWNERSHIP_OPTIONS, OWNERSHIP_GROUPS, ownershipProblem, asksOwnerContact,
+} from '@queue/shared/lib/hospitalOwnership'
 import { PasswordInput, PasswordChecklist, TermsCheckbox, passwordProblem, cleanReferral } from '@queue/shared/components/ui/PasswordField'
 
 interface Props { navigation: any }
 
-// Account-creation step only — the actual hospital registration (basics,
-// verification, location, clinics, specialties, features, hours, plan) is
-// the 8-step HospitalOnboardingScreen this hands off to once signed up.
+// Registers the FACILITY, not the person. The first thing asked is the
+// hospital's name, then who runs it; the account's email and password come
+// after, because they are plumbing rather than the subject.
+//
+// Deliberately asks nothing personal -- no name, title, gender or date of
+// birth. Whoever types this in is not the patient and not the clinician; they
+// are the person who happens to be setting up a facility, and a hospital record
+// has no use for their birthday. Personal details belong to the patient and
+// doctor apps, where the person IS the record. The one person a hospital record
+// may legitimately name is the proprietor, which is asked once, optionally, and
+// only of the ownership categories that have one.
+//
+// The rest of the hospital (verification, location, clinics, specialties,
+// features, hours, plan) is the HospitalOnboardingScreen this hands off to.
 //
 // Signing up flips `session` truthy, which makes AppNavigator swap the whole
 // tree to the authenticated app before any navigation call made from here
@@ -27,24 +39,28 @@ export function HospitalRegisterScreen({ navigation }: Props) {
   const { theme: t } = useTheme()
   const { setPendingHospitalOnboarding } = useAuth()
 
-  // Account
-  const [name, setName] = useState<PersonName>(EMPTY_NAME)
+  // The facility
+  const [hospitalName, setHospitalName] = useState('')
+  const [ownership,    setOwnership]    = useState<string | null>(null)
+  const [ownerName,    setOwnerName]    = useState('')
+  const [ownerPhone,   setOwnerPhone]   = useState('')
+  const [ownerEmail,   setOwnerEmail]   = useState('')
+
+  // The account
   const [email,     setEmail]     = useState('')
   const [password,  setPassword]  = useState('')
   const [showPass,  setShowPass]  = useState(false)
   const [referral,  setReferral]  = useState('')
-  const [profile,   setProfile]   = useState<ProfileValues>(EMPTY_PROFILE)
   const [agreed,    setAgreed]    = useState(false)
 
   const [loading, setLoading] = useState(false)
   const [error,   setError]   = useState('')
 
   function validate() {
-    const badName = nameProblem(name)
-    if (badName) { setError(badName); return false }
+    if (hospitalName.trim().length < 2) { setError('Enter the name of the hospital or clinic.'); return false }
+    const badOwnership = ownershipProblem(ownership)
+    if (badOwnership) { setError(badOwnership); return false }
     if (!email.trim())     { setError('Enter your work email.'); return false }
-    const missing = profileProblem(profile)
-    if (missing) { setError(missing); return false }
     const weak = passwordProblem(password)
     if (weak) { setError(weak); return false }
     if (!agreed) { setError('Please agree to the Terms of Service and Privacy Policy.'); return false }
@@ -66,9 +82,21 @@ export function HospitalRegisterScreen({ navigation }: Props) {
         email: email.trim().toLowerCase(),
         password,
         options: { data: {
-          full_name: composeName(name), registered_via: 'hospital_onboarding', accepted_terms_at: new Date().toISOString(),
-          first_name: name.first.trim(), middle_name: name.middle.trim(), last_name: name.last.trim(),
-          title: profile.title, gender: profile.gender, date_of_birth: profile.dob, country: profile.country, state: profile.state.trim(),
+          // users.full_name is NOT NULL and this flow asks for no person, so the
+          // facility's name stands in. The admin can set their own name later in
+          // their profile if they want one; nothing here needs it, and inventing
+          // a placeholder like 'Admin' only puts a lie in the record.
+          full_name: hospitalName.trim(),
+          registered_via: 'hospital_onboarding',
+          accepted_terms_at: new Date().toISOString(),
+          // Carried on the auth user so the onboarding screen -- which mounts
+          // fresh after the navigator swaps trees, with no params -- can prefill
+          // what was already answered instead of asking twice.
+          hospital_name: hospitalName.trim(),
+          ownership,
+          ...(ownerName.trim()  ? { owner_name:  ownerName.trim() }  : {}),
+          ...(ownerPhone.trim() ? { owner_phone: ownerPhone.trim() } : {}),
+          ...(ownerEmail.trim() ? { owner_email: ownerEmail.trim().toLowerCase() } : {}),
           ...(referral ? { referral_code: cleanReferral(referral) } : {}),
         } },
       })
@@ -95,18 +123,66 @@ export function HospitalRegisterScreen({ navigation }: Props) {
         <Body keyboardShouldPersistTaps="handled">
           <View style={{ paddingHorizontal: 20, paddingBottom: 14 }}>
             <Text style={{ fontSize: 24, fontWeight: '800', letterSpacing: -0.6, color: t.q.ink }}>
-              Create your account
+              Register your hospital
             </Text>
             <Text style={{ fontSize: 13.5, lineHeight: 20, color: t.q.ink60, marginTop: 4 }}>
-              You become the hospital admin. Next you will fill in the hospital itself — details,
-              verification, location, clinics, hours and plan. Invite your team after that.
+              Start with the facility. You become its admin; next you will add details,
+              verification, location, clinics, hours and plan, then invite your team.
             </Text>
           </View>
 
           {!!error && <Notice tone="red">{error}</Notice>}
 
           <View style={{ paddingHorizontal: 16, gap: 14 }}>
-            <NameFields value={name} onChange={setName} />
+            <Field
+              label="Name of the hospital or clinic"
+              value={hospitalName}
+              onChangeText={setHospitalName}
+              placeholder="e.g. St. Mary's Specialist Hospital"
+              autoCapitalize="words"
+              autoCorrect={false}
+            />
+
+            <View style={{ gap: 10 }}>
+              <CardLabel>Who runs it?</CardLabel>
+              {OWNERSHIP_GROUPS.map(group => (
+                <View key={group} style={{ gap: 6 }}>
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', letterSpacing: 0.4,
+                    textTransform: 'uppercase', color: t.q.ink60 }}>{group}</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {OWNERSHIP_OPTIONS.filter(o => o.group === group).map(o => (
+                      <Chip key={o.value} label={o.label} on={ownership === o.value}
+                        onPress={() => setOwnership(o.value)} />
+                    ))}
+                  </View>
+                </View>
+              ))}
+              {!!ownership && (() => {
+                const hint = OWNERSHIP_OPTIONS.find(o => o.value === ownership)?.hint
+                return hint
+                  ? <Text style={{ fontSize: 12, lineHeight: 18, color: t.q.ink60 }}>{hint}</Text>
+                  : null
+              })()}
+            </View>
+
+            {/* Only for the categories that actually have a proprietor. A
+                government hospital has none, and asking implies otherwise. */}
+            {asksOwnerContact(ownership) && (
+              <View style={{ gap: 10 }}>
+                <CardLabel>Owner or proprietor (optional)</CardLabel>
+                <Text style={{ fontSize: 12, lineHeight: 18, color: t.q.ink60 }}>
+                  You can skip this and add it later. It is only used to reach whoever is
+                  accountable for the facility.
+                </Text>
+                <Field label="Name" value={ownerName} onChangeText={setOwnerName}
+                  placeholder="Full name" autoCapitalize="words" autoCorrect={false} />
+                <Field label="Phone" value={ownerPhone} onChangeText={setOwnerPhone}
+                  placeholder="0803 000 0000" keyboardType="phone-pad" />
+                <Field label="Email" value={ownerEmail} onChangeText={setOwnerEmail}
+                  placeholder="owner@example.com" keyboardType="email-address"
+                  autoCapitalize="none" autoCorrect={false} />
+              </View>
+            )}
             <Field
               label="Work email"
               value={email}
@@ -117,7 +193,6 @@ export function HospitalRegisterScreen({ navigation }: Props) {
               autoCorrect={false}
             />
 
-            <ProfileFields value={profile} onChange={setProfile} />
 
             <View style={{ gap: 6 }}>
               <Text style={{ fontSize: 12.5, fontWeight: '600', color: t.q.ink70 }}>Password</Text>

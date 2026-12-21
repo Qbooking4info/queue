@@ -51,7 +51,7 @@ const KINDS: { kind: Kind; icon: React.ComponentProps<typeof ChoiceCard>['icon']
     kind: 'online',
     icon: 'videocam-outline',
     title: 'Online consultation',
-    sub: 'Video, audio or chat with a doctor',
+    sub: 'Video or chat with a doctor',
     from: 'From ₦3,500',
   },
   {

@@ -114,8 +114,15 @@ export function StaffMoreScreen({ navigation }: Props) {
 
       <Body>
         <Card>
+          {/* The avatar is deliberately NOT `editable` here: this Row already
+              navigates, and an editable avatar renders its own button inside
+              the Row's button. Nested controls are an accessibility violation
+              (and a React hydration error on web), and the two actions fight
+              each other -- a tap on the face either opened the photo picker or
+              went to Profile depending on a few pixels. Profile is where the
+              picture is changed, and that is exactly where this Row goes. */}
           <Row
-            leading={<ProfileAvatar size={44} editable name={staffProfile?.name} />}
+            leading={<ProfileAvatar size={44} name={staffProfile?.name} />}
             title={staffProfile?.name ?? 'Staff'}
             sub={[ROLE_LABEL[staffProfile?.role ?? ''] ?? 'Staff', hospitalName].filter(Boolean).join(' · ')}
             chevron

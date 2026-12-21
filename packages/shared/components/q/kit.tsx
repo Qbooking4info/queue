@@ -20,7 +20,7 @@
  */
 import { Children, forwardRef, useState, type ReactNode } from 'react'
 import {
-  View, Pressable, ScrollView, StyleSheet, Platform, ActivityIndicator, Modal,
+  View, Pressable, ScrollView, StyleSheet, Platform, ActivityIndicator, Modal, Image,
   useWindowDimensions,
   type ViewStyle, type TextStyle, type StyleProp,
 } from 'react-native'
@@ -626,8 +626,19 @@ export function DayBar({ opensAt, closesAt, now = new Date(), label = 'Today', r
   )
 }
 
-export function StatStrip({ children }: { children: ReactNode }) {
-  return <Card><View style={{ flexDirection: 'row' }}>{children}</View></Card>
+export function StatStrip({ children, flat }: {
+  children: ReactNode
+  /**
+   * Drops the card chrome so the strip can sit INSIDE a card -- same reason
+   * <Journey> has one. Without it, a <Card><StatStrip/></Card> draws a bordered
+   * tile inset 16px (Card carries marginHorizontal) inside another bordered
+   * tile: a card in a card, which is out of vocabulary and reads as a layout
+   * bug. Thirteen screens were doing exactly that.
+   */
+  flat?: boolean
+}) {
+  const row = <View style={{ flexDirection: 'row' }}>{children}</View>
+  return flat ? row : <Card>{row}</Card>
 }
 
 // ── the journey ───────────────────────────────────────────────────────────────
@@ -1362,17 +1373,36 @@ export function Collapse({ title, meta, open, onToggle, calm, children }: {
 }
 
 /** Avatar-style initials disc. The handoff tints it per person, not per brand. */
-export function Initials({ name, size = 44, tint }: { name?: string | null; size?: number; tint?: string }) {
+export function Initials({ name, size = 44, tint, uri }: {
+  name?: string | null
+  size?: number
+  tint?: string
+  /**
+   * An uploaded photo. It wins over the letters: people upload a picture so it
+   * gets shown, and a face identifies someone far faster than two letters do.
+   * Initials remain the fallback for an account that has no photo yet.
+   */
+  uri?: string | null
+}) {
   const { theme: t } = useTheme()
   const text = (name ?? '?').replace(/^Dr\.?\s*/i, '').split(/\s+/).map(p => p[0]).filter(Boolean).slice(0, 2).join('').toUpperCase() || '?'
   const base = tint ?? '#475569'
+  // A photo that fails to load (expired signed URL, no network) falls back to
+  // the letters rather than leaving an empty circle.
+  const [broken, setBroken] = useState(false)
+  const showPhoto = !!uri && !broken
   return (
     <View style={{
       width: size, height: size, borderRadius: size / 2,
       backgroundColor: `${base}22`, borderWidth: 1, borderColor: `${base}55`,
-      alignItems: 'center', justifyContent: 'center',
+      alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
     }}>
-      <Text style={{ fontSize: Math.round(size * 0.34), fontWeight: '700', color: t.q.ink }}>{text}</Text>
+      {showPhoto ? (
+        <Image source={{ uri: uri! }} onError={() => setBroken(true)}
+          style={{ width: size, height: size }} accessibilityIgnoresInvertColors />
+      ) : (
+        <Text style={{ fontSize: Math.round(size * 0.34), fontWeight: '700', color: t.q.ink }}>{text}</Text>
+      )}
     </View>
   )
 }

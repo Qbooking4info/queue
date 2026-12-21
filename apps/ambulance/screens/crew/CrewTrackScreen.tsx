@@ -112,7 +112,7 @@ export function CrewTrackScreen({ navigation }: { navigation: any }) {
       <LiveTrackMap data={data} recenterKey={recenter} style={{ flex: 1 }} />
 
       <Card style={{ marginHorizontal: 0, borderRadius: 0, borderLeftWidth: 0, borderRightWidth: 0, borderBottomWidth: 0 }}>
-        <StatStrip>
+        <StatStrip flat>
           <Stat label={toHospital ? 'To hospital' : 'To pickup'}
             value={etaMins != null ? etaMins : '—'} unit={etaMins != null ? 'min' : undefined}
             note={etaAt ? `as of ${etaAt}` : 'not computed yet'} />

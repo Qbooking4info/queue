@@ -102,12 +102,14 @@ export interface AdminDoctorRow {
   title: string | null
   specialty_name: string | null
   availability_status: DoctorAvailabilityStatus
+  /** doctors.avatar_url -- the copy readable by people outside the doctor's own account. */
+  avatar_url: string | null
 }
 
 export async function getDoctorsOnDuty(hospitalId: string, clinicId?: string | null): Promise<AdminDoctorRow[]> {
   let query = supabase
     .from('doctors')
-    .select('id, full_name, title, availability_status, specialty:specialties!doctors_specialty_id_fkey(name)')
+    .select('id, full_name, title, avatar_url, availability_status, specialty:specialties!doctors_specialty_id_fkey(name)')
     .eq('hospital_id', hospitalId)
     .order('full_name')
 
@@ -121,6 +123,7 @@ export async function getDoctorsOnDuty(hospitalId: string, clinicId?: string | n
     title: d.title ?? null,
     specialty_name: d.specialty?.name ?? null,
     availability_status: (d.availability_status ?? 'on_duty') as DoctorAvailabilityStatus,
+    avatar_url: d.avatar_url ?? null,
   }))
 }
 

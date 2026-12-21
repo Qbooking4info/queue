@@ -267,7 +267,7 @@ export function SpecialistQueueScreen({ navigation }: Props) {
         }>
           {tab === 'today' && (
             <Card style={{ marginTop: 12 }}>
-              <StatStrip>
+              <StatStrip flat>
                 <Stat label="Seen" value={done.length}
                   note={avgSecs == null ? 'no consults yet' : `avg ${Math.round(avgSecs / 60)} min`} />
                 <Stat label="Waiting" value={waiting.length}

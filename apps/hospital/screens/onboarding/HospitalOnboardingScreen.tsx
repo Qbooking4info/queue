@@ -22,6 +22,8 @@ const NIGERIAN_STATES = ['Abia','Adamawa','Akwa Ibom','Anambra','Bauchi','Bayels
   'Kaduna','Kano','Katsina','Kebbi','Kogi','Kwara','Lagos','Nasarawa','Niger','Ogun',
   'Ondo','Osun','Oyo','Plateau','Rivers','Sokoto','Taraba','Yobe','Zamfara']
 
+import { OWNERSHIP_OPTIONS, ownershipLabel } from '@queue/shared/lib/hospitalOwnership'
+
 interface Plan { id: string; name: string; price_monthly: number | null }
 
 // Canonical vocabulary, shared with web and enforced by hospitals_type_check.
@@ -37,13 +39,6 @@ const HOSPITAL_TYPES: { value: string; label: string }[] = [
   { value: 'maternity',         label: 'Maternity Centre' },
 ]
 
-const OWNERSHIP_OPTIONS: { value: string; label: string }[] = [
-  { value: 'private', label: 'Private' },
-  { value: 'federal', label: 'Federal' },
-  { value: 'state',   label: 'State' },
-  { value: 'mission', label: 'Mission' },
-  { value: 'ngo',     label: 'NGO' },
-]
 
 interface DayHours { day: number; open: string; close: string; closed: boolean }
 
@@ -69,6 +64,10 @@ export function HospitalOnboardingScreen({ navigation }: Props) {
   const [name,        setName]        = useState('')
   const [type,        setType]        = useState('hospital')
   const [ownership,   setOwnership]   = useState<string | null>(null)
+  // Registration already asked for the facility's name and who runs it, and
+  // stored both on the auth user. Asking again would look like the first answer
+  // was lost. Prefilled once on mount; still editable here.
+  const [owner, setOwner] = useState<{ name?: string; phone?: string; email?: string }>({})
   const [description, setDescription] = useState('')
   const [phone,       setPhone]       = useState('')
   const [email,       setEmail]       = useState('')
@@ -110,6 +109,28 @@ export function HospitalOnboardingScreen({ navigation }: Props) {
   const [plansLoaded, setPlansLoaded] = useState(false)
 
   useEffect(() => { loadSpecialties() }, [])
+
+  // Prefill from what registration already answered. Written to the auth user's
+  // metadata at sign-up, which is the only channel that survives the navigator
+  // swapping trees between the two screens.
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (cancelled || !user) return
+      const m = (user.user_metadata ?? {}) as Record<string, unknown>
+      const asText = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+      // Only fill a field the person has not already typed into.
+      setName(prev => prev || asText(m.hospital_name) || '')
+      setOwnership(prev => prev ?? (asText(m.ownership) ?? null))
+      setOwner({
+        name:  asText(m.owner_name),
+        phone: asText(m.owner_phone),
+        email: asText(m.owner_email),
+      })
+    })()
+    return () => { cancelled = true }
+  }, [])
 
   const loadSpecialties = useCallback(async () => {
     if (specsLoaded) return
@@ -193,6 +214,9 @@ export function HospitalOnboardingScreen({ navigation }: Props) {
           name: name.trim(),
           type,
           ownership,
+          ownerName:  owner.name  ?? null,
+          ownerPhone: owner.phone ?? null,
+          ownerEmail: owner.email ?? null,
           description: description.trim() || null,
           phone: phone.trim() || null,
           email: email.trim() || null,

@@ -187,7 +187,7 @@ export function BedsScreen({ navigation }: { navigation: any }) {
 
           {reported && (
             <Card>
-              <StatStrip>
+              <StatStrip flat>
                 <Stat label="Free" value={freeNum as number}
                   tone={freeNum === 0 ? 'red' : undefined} note="can take a patient" />
                 <Stat label="In use" value={occupied as number} note="occupied" />

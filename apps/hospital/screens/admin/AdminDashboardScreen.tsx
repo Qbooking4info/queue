@@ -297,7 +297,7 @@ export function AdminDashboardScreen({ navigation }: { navigation: any }) {
                   <View key={d.id}>
                     {i > 0 && <Hair />}
                     <Row
-                      leading={<Initials name={d.full_name} size={40} tint="#7C2D12" />}
+                      leading={<Initials name={d.full_name} uri={d.avatar_url} size={40} tint="#7C2D12" />}
                       title={[d.title, d.full_name].filter(Boolean).join(' ')}
                       sub={[d.specialty_name, n ? `${n} waiting` : null].filter(Boolean).join(' · ') || null}
                       pill={av.label}

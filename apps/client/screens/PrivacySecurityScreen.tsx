@@ -110,7 +110,7 @@ export function PrivacySecurityScreen({ navigation }: Props) {
         <Body keyboardShouldPersistTaps="handled">
           <Card>
             <Row
-              leading={<Initials name={user?.full_name} size={44} />}
+              leading={<Initials name={user?.full_name} uri={user?.avatar_url} size={44} />}
               title={user?.full_name ?? '—'}
               sub={user?.email ?? user?.phone ?? '—'}
               pill="Verified" pillTone="green"

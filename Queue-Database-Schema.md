@@ -79,6 +79,10 @@ One row per registered hospital or clinic group.
 | `requires_referral` | boolean | yes | |
 | `daily_booking_limit` | integer | yes | null = unlimited; emergency exempt |
 | `opd_fee` | integer | yes | In ₦ |
+| `ownership` | text | yes | Who runs it, per the FMoH Health Facility Registry vocabulary: `private`, `company`, `school`, `federal`, `state`, `lga`, `military`, `mission`, `ngo`. Constrained by `hospitals_ownership_check`; widened from five values by `20261219000001`. Mirrored in `packages/shared/lib/hospitalOwnership.ts` |
+| `owner_name` | text | yes | Proprietor (`20261219000001`). Optional, and never stored for a government facility |
+| `owner_phone` | text | yes | Proprietor contact. Optional |
+| `owner_email` | text | yes | Proprietor contact. Optional |
 | `sms_reminder` | boolean | yes | |
 | `email_reminder` | boolean | yes | |
 | `avg_rating` | float8 | yes | Denormalised from reviews |
@@ -243,7 +247,11 @@ before `recompute_denormalised_counters()` (scheduled nightly at 02:00 UTC via
 > hospital" check instead and returns `{ staff: [...], doctors: [...] }` in the shape the screen
 > renders. Since `20260910000000` the `doctors` array also includes deactivated doctors and each
 > carries `is_active`, so the app can show and reactivate them (its one other caller,
-> `HospitalScheduleScreen`'s doctor picker, filters to active client-side).
+> `HospitalScheduleScreen`'s doctor picker, filters to active client-side). Since
+> `20261221000001` each doctor also carries `avatar_url`
+> (`COALESCE(doctors.avatar_url, users.avatar_url)`), so the Staff screen can draw the
+> uploaded photo instead of initials — the photo was already being stored, just never
+> returned here.
 
 ### `hospital_admins`
 Links users to hospitals with an admin role.

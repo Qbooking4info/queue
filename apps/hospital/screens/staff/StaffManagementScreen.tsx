@@ -28,6 +28,8 @@ interface Doctor {
   id: string
   full_name: string
   title: string | null
+  /** Null until 20261221000001 is applied, and for a doctor with no photo. */
+  avatar_url: string | null
   specialty_name: string | null
   availability_status: string
   email: string | null
@@ -95,6 +97,7 @@ export function StaffManagementScreen({ navigation }: Props) {
 
     setDoctors((data?.doctors ?? []).map((d: any) => ({
       id: d.id, full_name: d.full_name, title: d.title,
+      avatar_url: d.avatar_url ?? null,
       specialty_name: d.specialty_name,
       availability_status: d.availability_status ?? 'off_duty',
       email: d.email,
@@ -190,7 +193,7 @@ export function StaffManagementScreen({ navigation }: Props) {
                   <View key={member.id}>
                     {i > 0 && <Hair />}
                     <Row
-                      leading={<Initials name={member.full_name} size={40} />}
+                      leading={<Initials name={member.full_name} uri={member.avatar_url} size={40} />}
                       title={member.full_name}
                       sub={[member.email, member.clinic_name].filter(Boolean).join(' · ')}
                       pill={ROLE_LABEL[member.role] ?? member.role}
@@ -225,7 +228,7 @@ export function StaffManagementScreen({ navigation }: Props) {
                     <View key={doc.id}>
                       {i > 0 && <Hair />}
                       <Row
-                        leading={<Initials name={doc.full_name} size={40} tint="#7C2D12" />}
+                        leading={<Initials name={doc.full_name} uri={doc.avatar_url} size={40} tint="#7C2D12" />}
                         dim={!doc.is_active}
                         title={[doc.title, doc.full_name].filter(Boolean).join(' ')}
                         sub={[doc.specialty_name, doc.email].filter(Boolean).join(' · ')}

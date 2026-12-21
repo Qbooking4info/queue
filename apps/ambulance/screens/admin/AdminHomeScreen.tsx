@@ -140,7 +140,7 @@ export function AdminHomeScreen() {
           onRefresh={() => { setRefreshing(true); load() }} />
       }>
         <Card>
-          <StatStrip>
+          <StatStrip flat>
             <Stat label="Active calls" value={active.length}
               tone={active.length > 0 ? 'red' : undefined}
               note={active.length ? 'open right now' : 'nothing running'} />
@@ -152,7 +152,7 @@ export function AdminHomeScreen() {
               note="dispatched today" last />
           </StatStrip>
           <Hair inset={0} />
-          <StatStrip>
+          <StatStrip flat>
             <Stat label="Calls today" value={todayRequests.length} note="midnight to now" />
             <Stat label="Completed" value={history.length} note="all time" last />
           </StatStrip>

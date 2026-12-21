@@ -596,7 +596,7 @@ export function CrewHomeScreen() {
             </Card>
 
             <Card>
-              <StatStrip>
+              <StatStrip flat>
                 <Stat label="ETA" value={etaMins != null ? etaMins : '—'} unit={etaMins != null ? 'min' : undefined}
                   tone={stalePosition ? 'amber' : undefined}
                   note={etaAt ? `as of ${etaAt}` : 'not computed yet'} />
@@ -806,7 +806,7 @@ export function CrewHomeScreen() {
               <>
                 <SectionHead title="Your record" />
                 <Card>
-                  <StatStrip>
+                  <StatStrip flat>
                     <Stat label="Runs completed" value={stats.jobs_completed} note="handed over" />
                     <Stat label="Avg to scene"
                       value={stats.avg_arrival_secs != null ? Math.round(stats.avg_arrival_secs / 60) : '—'}

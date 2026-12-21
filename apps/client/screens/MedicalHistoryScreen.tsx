@@ -301,7 +301,7 @@ export function MedicalHistoryScreen({ navigation }: Props) {
                       <View key={a.id}>
                         {i > 0 && <Hair />}
                         <Row
-                          leading={<Initials name={a.doctor?.full_name} size={40} tint="#7C2D12" />}
+                          leading={<Initials name={a.doctor?.full_name} uri={a.doctor?.avatar_url} size={40} tint="#7C2D12" />}
                           title={a.doctor?.full_name ?? 'Doctor'}
                           sub={[
                             a.doctor?.specialty?.name,

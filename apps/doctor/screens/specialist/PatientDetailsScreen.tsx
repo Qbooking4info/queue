@@ -274,7 +274,7 @@ export function PatientDetailsScreen({ navigation, route }: Props) {
         <SectionHead title="Vitals" />
         {latest ? (
           <Card>
-            <StatStrip>
+            <StatStrip flat>
               <Stat label="BP"
                 value={latest.bp_systolic != null && latest.bp_diastolic != null ? `${latest.bp_systolic}/${latest.bp_diastolic}` : '—'}
                 tone={latest.bp_systolic != null && latest.bp_systolic >= 140 ? 'amber' : undefined}

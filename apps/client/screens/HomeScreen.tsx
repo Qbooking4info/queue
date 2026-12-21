@@ -309,6 +309,9 @@ export function HomeScreen({ navigation }: Props) {
       ? 'The hospital is still reviewing this booking. You will be told as soon as it is approved.'
       : 'Show your queue pass at the front desk when you arrive. Coming earlier than your slot is fine — the desk can put you in today’s queue.'
 
+  /** Has this patient used Queue before? Drives the empty-state wording. */
+  const returning = results.length > 0 || !!carePlan || upcomingCount > 0
+
   return (
     <Screen>
       <AppBar>
@@ -320,7 +323,7 @@ export function HomeScreen({ navigation }: Props) {
             onPress={() => navigation.navigate('Profile')}
             accessibilityRole="button" accessibilityLabel="Your profile and account settings"
             style={({ pressed }) => pressed ? { transform: [{ scale: 0.97 }] } : null}>
-            <Initials name={user?.full_name} size={52} />
+            <Initials name={user?.full_name} uri={user?.avatar_url} size={52} />
           </Pressable>
           <View style={{ flex: 1, minWidth: 0 }}>
             {/* First name only. "Hi, Adaeze Chinwendu Okonkwo-Adeyemi" truncates
@@ -462,9 +465,15 @@ export function HomeScreen({ navigation }: Props) {
               <PriorityTile
                 label="Your next step"
                 badge={pageBadge(0)}
-                title="Book your first visit"
+                /* "First visit" to somebody with past results or a care plan
+                   is plainly wrong, and tells them the app has lost their
+                   history. Nothing is booked either way -- only the wording
+                   changes. */
+                title={returning ? 'Book your next visit' : 'Book your first visit'}
                 sub="Find a hospital near you, see a doctor from home, or browse by specialty."
-                note="Your appointment, queue number and care plan all appear here once you have one."
+                note={returning
+                  ? 'Your appointment and queue number appear here once you book.'
+                  : 'Your appointment, queue number and care plan all appear here once you have one.'}
                 actions={[
                   { label: 'Book a visit', onPress: () => navigation.navigate('BookType') },
                   { label: 'See a doctor online', onPress: () => navigation.navigate('VirtualCare') },
@@ -619,7 +628,7 @@ export function HomeScreen({ navigation }: Props) {
           <Row
             icon="videocam-outline"
             title="See a doctor from home"
-            sub={virtualDoctors ? `${virtualDoctors} ${virtualDoctors === 1 ? 'doctor' : 'doctors'} available for video, audio or chat` : 'Video, audio or chat consultations'}
+            sub={virtualDoctors ? `${virtualDoctors} ${virtualDoctors === 1 ? 'doctor' : 'doctors'} available for video or chat` : 'Video or chat consultations'}
             chevron
             onPress={() => navigation.navigate('VirtualCare')}
           />

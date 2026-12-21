@@ -2843,6 +2843,9 @@ export type Database = {
           mdcn_accreditation: string | null
           name: string
           opd_fee: number | null
+          owner_email: string | null
+          owner_name: string | null
+          owner_phone: string | null
           ownership: string | null
           paystack_account_last4: string | null
           paystack_bank_name: string | null
@@ -2895,6 +2898,9 @@ export type Database = {
           mdcn_accreditation?: string | null
           name: string
           opd_fee?: number | null
+          owner_email?: string | null
+          owner_name?: string | null
+          owner_phone?: string | null
           ownership?: string | null
           paystack_account_last4?: string | null
           paystack_bank_name?: string | null
@@ -2947,6 +2953,9 @@ export type Database = {
           mdcn_accreditation?: string | null
           name?: string
           opd_fee?: number | null
+          owner_email?: string | null
+          owner_name?: string | null
+          owner_phone?: string | null
           ownership?: string | null
           paystack_account_last4?: string | null
           paystack_bank_name?: string | null

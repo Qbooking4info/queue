@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Alert } from '@queue/shared/contexts/AlertContext'
 import { haptics } from '@queue/shared/lib/haptics'
-import { View, RefreshControl } from 'react-native'
+import { View, RefreshControl, Pressable } from 'react-native'
 import { Text } from '@queue/shared/components/ui/Typography'
 import { useFocusEffect } from '@react-navigation/native'
 import { useTheme } from '@queue/shared/contexts/ThemeContext'
@@ -11,8 +11,8 @@ import { todayLocalDate } from '@queue/shared/lib/format'
 import { DECIDABLE_APPROVAL, APPROVABLE_STATUSES } from '@queue/shared/lib/approval'
 import { SkeletonCard } from '@queue/shared/components/ui/Skeleton'
 import {
-  Screen, AppBar, Body, Card, Row, Hair, SectionHead, DayBar, Stat, StatStrip,
-  Seg, Btn, BottomBar, Initials, Mono, Notice,
+  Screen, AppBar, Body, Card, Row, Hair, SectionHead, DayBar,
+  Seg, Btn, BottomBar, Initials, Mono, Notice, NUMS,
 } from '@queue/shared/components/q'
 import {
   getMyDoctorStats, setMyAvailability, ringPatient, getHospitalHours,
@@ -141,7 +141,7 @@ export function DoctorDashboardScreen({ navigation }: Props) {
     <Screen>
       <AppBar>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 16, paddingRight: 10, paddingVertical: 12 }}>
-          <Initials name={name} size={44} tint="#7C2D12" />
+          <Initials name={name} uri={user?.avatar_url} size={44} tint="#7C2D12" />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={{ fontSize: 18, fontWeight: '700', letterSpacing: -0.27, color: t.q.ink }}>
               {displayName}
@@ -194,28 +194,14 @@ export function DoctorDashboardScreen({ navigation }: Props) {
 
           <SectionHead title="Today at a glance" action="Analytics"
             onAction={() => navigation.navigate('DoctorAnalytics')} />
-          <Card>
-            <StatStrip>
-              <Stat
-                label="Patients today" value={todayCount}
-                note={waitingCount ? `${waitingCount} waiting` : 'nobody waiting'}
-                onPress={doctorProfile ? () => navigation.navigate('Queue') : undefined} />
-              <Stat
-                label="Pending requests" value={pendingDirect}
-                tone={pendingDirect > 0 ? 'amber' : undefined}
-                note="video & home"
-                onPress={() => navigation.navigate('Appointments')} />
-              {/* Muted dash rather than a 0, so an empty figure does not read as
-                  a real measurement of zero. */}
-              <Stat
-                label="Avg consult"
-                value={avgConsultSecs == null ? '—' : Math.round(avgConsultSecs / 60)}
-                unit={avgConsultSecs == null ? undefined : 'min'}
-                note={avgConsultSecs == null ? 'no consults yet' : 'all time'}
-                last
-                onPress={() => navigation.navigate('DoctorAnalytics')} />
-            </StatStrip>
-          </Card>
+          <GlanceCard
+            todayCount={todayCount}
+            waitingCount={waitingCount}
+            pendingDirect={pendingDirect}
+            avgConsultSecs={avgConsultSecs}
+            onQueue={doctorProfile ? () => navigation.navigate('Queue') : undefined}
+            onRequests={() => navigation.navigate('Appointments')}
+            onAnalytics={() => navigation.navigate('DoctorAnalytics')} />
 
           {(next != null || pendingReferrals > 0) && (
             <>
@@ -320,5 +306,138 @@ export function DoctorDashboardScreen({ navigation }: Props) {
         </BottomBar>
       )}
     </Screen>
+  )
+}
+
+/**
+ * "Today at a glance".
+ *
+ * Replaces a <Card><StatStrip>…</StatStrip></Card>, which drew a tile inside a
+ * tile: StatStrip supplies its own Card, so wrapping it in another produced two
+ * borders, two radii and a 16px inset ring of dead surface. Same mistake the
+ * `flat` prop on <Journey> exists to prevent.
+ *
+ * It also gives the three figures a hierarchy they did not have. Three equal
+ * columns divided by hairlines say all three matter equally, and they do not:
+ * a doctor opening this screen wants to know how many people they are seeing
+ * today and how many are waiting right now. That is the headline. Pending
+ * requests and average consult length are reference numbers, so they sit
+ * underneath at a smaller size, and the eye reaches them second.
+ *
+ * The lead figure deliberately pairs the day's total with the live waiting
+ * count, because neither answers the question alone: "14 today" with nobody
+ * waiting is a finished morning, and "14 today" with 9 waiting is a room full
+ * of people.
+ */
+function GlanceCard({ todayCount, waitingCount, pendingDirect, avgConsultSecs,
+  onQueue, onRequests, onAnalytics }: {
+  todayCount: number
+  waitingCount: number
+  pendingDirect: number
+  avgConsultSecs: number | null
+  onQueue?: () => void
+  onRequests: () => void
+  onAnalytics: () => void
+}) {
+  const { theme: t } = useTheme()
+  const q = t.q
+  const waiting = waitingCount > 0
+
+  return (
+    <Card>
+      {/* Headline. Pressable only when there is a queue to open. */}
+      <Pressable
+        onPress={onQueue}
+        accessibilityRole={onQueue ? 'button' : undefined}
+        accessibilityLabel={onQueue
+          ? `Patients today: ${todayCount}. ${waiting ? `${waitingCount} waiting now` : 'Nobody waiting'}`
+          : undefined}
+        style={({ pressed }) => [{ padding: 16 }, pressed && onQueue && { opacity: 0.6 }]}>
+        <Text style={{ fontSize: 11.5, fontWeight: '700', letterSpacing: 0.58,
+          textTransform: 'uppercase', color: q.ink60 }}>
+          Patients today
+        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', marginTop: 6 }}>
+          <Text style={[{ fontSize: 40, fontWeight: '800', letterSpacing: -1.4, lineHeight: 44, color: q.ink }, NUMS]}>
+            {todayCount}
+          </Text>
+          {/* The live state, set against the day's total rather than beside it
+              as another equal figure. Teal when the room is full, because that
+              is the number the doctor acts on; muted when it is not. */}
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', marginLeft: 10 }}>
+            <View style={{ width: 7, height: 7, borderRadius: 4, marginRight: 6,
+              alignSelf: 'center', backgroundColor: waiting ? q.primary : q.line }} />
+            {waiting ? (
+              <>
+                <Text style={[{ fontSize: 15, fontWeight: '700', color: q.primary }, NUMS]}>
+                  {waitingCount}
+                </Text>
+                <Text style={{ fontSize: 13, fontWeight: '600', color: q.ink60, marginLeft: 4 }}>
+                  waiting now
+                </Text>
+              </>
+            ) : (
+              // Not "0 waiting" — two zeros side by side read as a glitch, and
+              // an empty room is a state, not a count.
+              <Text style={{ fontSize: 13, fontWeight: '600', color: q.ink60 }}>
+                Nobody waiting
+              </Text>
+            )}
+          </View>
+        </View>
+      </Pressable>
+
+      <Hair inset={0} />
+
+      {/* Reference figures. Still tappable, still legible, but plainly second. */}
+      <View style={{ flexDirection: 'row' }}>
+        <GlanceFigure
+          label="Pending requests"
+          value={String(pendingDirect)}
+          note="Video & home visits"
+          tone={pendingDirect > 0 ? q.amber : undefined}
+          onPress={onRequests} />
+        <View style={{ width: 1, backgroundColor: q.line }} />
+        <GlanceFigure
+          label="Avg consult"
+          // A muted dash rather than a 0, so an empty figure does not read as a
+          // real measurement of zero.
+          value={avgConsultSecs == null ? '—' : String(Math.round(avgConsultSecs / 60))}
+          unit={avgConsultSecs == null ? undefined : 'min'}
+          note={avgConsultSecs == null ? 'No consults yet' : 'All time'}
+          onPress={onAnalytics} />
+      </View>
+    </Card>
+  )
+}
+
+function GlanceFigure({ label, value, unit, note, tone, onPress }: {
+  label: string
+  value: string
+  unit?: string
+  note: string
+  tone?: string
+  onPress: () => void
+}) {
+  const { theme: t } = useTheme()
+  const q = t.q
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}: ${value}${unit ? ' ' + unit : ''}. ${note}`}
+      style={({ pressed }) => [{ flex: 1, minWidth: 0, paddingHorizontal: 16, paddingVertical: 13 },
+        pressed && { opacity: 0.6 }]}>
+      <Text numberOfLines={1} style={{ fontSize: 11.5, fontWeight: '600', color: q.ink60 }}>{label}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', marginTop: 3 }}>
+        <Text style={[{ fontSize: 19, fontWeight: '700', letterSpacing: -0.3, color: tone ?? q.ink }, NUMS]}>
+          {value}
+        </Text>
+        {!!unit && (
+          <Text style={{ fontSize: 11.5, fontWeight: '600', color: q.ink60, marginLeft: 3 }}>{unit}</Text>
+        )}
+      </View>
+      <Text numberOfLines={1} style={{ fontSize: 11.5, lineHeight: 15, color: q.ink60, marginTop: 2 }}>{note}</Text>
+    </Pressable>
   )
 }
