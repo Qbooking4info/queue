@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 const CLINIC_PALETTE = [
-  { bg: 'rgba(15,118,110,0.14)',   text: '#0F766E' },
+  { bg: 'var(--accent-muted)',   text: 'var(--accent)' },
   { bg: 'rgba(85,167,235,0.14)',  text: '#55A7EB' },
   { bg: 'rgba(180,156,240,0.14)', text: '#B49CF0' },
   { bg: 'rgba(239,159,39,0.14)',  text: '#EF9F27' },
@@ -67,14 +67,14 @@ function ClinicCard({ clinic, idx, onManage, onToggleActive, onDelete }: {
             </div>
             <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 99,
               background: clinic.is_active ? 'rgba(15,118,110,0.12)' : C.borderMed,
-              color: clinic.is_active ? '#0F766E' : C.textMuted,
+              color: clinic.is_active ? 'var(--accent)' : C.textMuted,
               border: `1px solid ${clinic.is_active ? 'rgba(15,118,110,0.25)' : C.border}` }}>
               {clinic.is_active ? 'Active' : 'Inactive'}
             </span>
             {clinic.is_emergency && (
               <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 99,
-                background: 'rgba(220,60,60,0.12)', color: '#f07070',
-                border: '1px solid rgba(220,60,60,0.3)',
+                background: 'var(--danger-bg)', color: 'var(--danger)',
+                border: '1px solid var(--danger-border)',
                 display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                 <AlertTriangle size={10} /> Emergency Dept
               </span>
@@ -163,8 +163,8 @@ function ClinicCard({ clinic, idx, onManage, onToggleActive, onDelete }: {
           style={{ flex: 1, padding: '7px', borderRadius: 8, cursor: 'pointer',
             fontFamily: 'inherit', fontSize: 12, fontWeight: 600,
             background: 'transparent',
-            border: `1px solid ${clinic.is_active ? C.border : 'rgba(15,118,110,0.3)'}`,
-            color: clinic.is_active ? C.textMuted : '#0F766E',
+            border: `1px solid ${clinic.is_active ? C.border : 'var(--accent-border)'}`,
+            color: clinic.is_active ? C.textMuted : 'var(--accent)',
             transition: 'all .15s' }}>
           {clinic.is_active ? 'Deactivate' : 'Reactivate'}
         </button>
@@ -172,7 +172,7 @@ function ClinicCard({ clinic, idx, onManage, onToggleActive, onDelete }: {
           style={{ padding: '7px 14px', borderRadius: 8, cursor: 'pointer',
             fontFamily: 'inherit', fontSize: 12, fontWeight: 600,
             background: 'transparent', border: '1px solid rgba(220,60,60,0.25)',
-            color: '#f07070', transition: 'all .15s' }}>
+            color: 'var(--danger)', transition: 'all .15s' }}>
           Delete
         </button>
       </div>
@@ -398,7 +398,7 @@ function CreateClinicModal({ hospitalId, onClose, onCreated }: CreateModalProps)
                 <button onClick={() => { onCreated(); onClose() }}
                   style={{ flex: 1, padding: '11px', borderRadius: 10, cursor: 'pointer',
                     background: C.accent, border: 'none',
-                    color: C.id === 'forest' ? '#061208' : '#fff',
+                    color: 'var(--on-accent)',
                     fontSize: 13, fontWeight: 700, fontFamily: 'inherit' }}>
                   Done
                 </button>
@@ -481,7 +481,7 @@ export default function ClinicsPage() {
           </div>
         </div>
         <button onClick={() => setShowModal(true)}
-          style={{ background: C.accent, color: C.id === 'forest' ? '#061208' : '#fff',
+          style={{ background: C.accent, color: 'var(--on-accent)',
             border: 'none', borderRadius: 10, padding: '10px 18px',
             fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
             display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -523,7 +523,7 @@ export default function ClinicsPage() {
             doctors, and front desk staff.
           </div>
           <button onClick={() => setShowModal(true)}
-            style={{ background: C.accent, color: C.id === 'forest' ? '#061208' : '#fff',
+            style={{ background: C.accent, color: 'var(--on-accent)',
               border: 'none', borderRadius: 10, padding: '11px 24px',
               fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
             + Create First Clinic
@@ -560,7 +560,7 @@ export default function ClinicsPage() {
           display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
           onClick={e => { if (e.target === e.currentTarget) { setDeleteTarget(null); setDeleteError('') } }}>
           <div style={{ width: '100%', maxWidth: 420, background: C.card,
-            border: '1px solid rgba(220,60,60,0.3)', borderRadius: 20,
+            border: '1px solid var(--danger-border)', borderRadius: 20,
             padding: 28, boxShadow: '0 24px 64px rgba(0,0,0,0.4)' }}>
             <svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke={C.amber} strokeWidth="1.5" style={{display:"block",margin:"0 auto 14px"}}><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             <div style={{ fontSize: 17, fontWeight: 800, color: C.text, textAlign: 'center', marginBottom: 8 }}>
@@ -573,8 +573,8 @@ export default function ClinicsPage() {
               Doctors assigned to this clinic will remain in the hospital pool. This action cannot be undone.
             </div>
             {deleteError && (
-              <div style={{ background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-                borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#f07070', marginBottom: 14, textAlign: 'center',
+              <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+                borderRadius: 8, padding: '8px 12px', fontSize: 12, color: 'var(--danger)', marginBottom: 14, textAlign: 'center',
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                 <AlertTriangle size={12} /> {deleteError}
               </div>

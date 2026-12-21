@@ -8,7 +8,14 @@ const URL = process.env.NEXT_PUBLIC_SUPABASE_URL
 const ANON = process.env.NEXT_PUBLIC_SUPABASE_PUBLIC_KEY
 const admin = createClient(URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
 
-const EMAIL = 'e2e.newdoc@queuetest.com', PASS = 'QueueE2E!2026'
+const EMAIL = 'e2e.newdoc@queuetest.com'
+// Read from the environment, never hardcoded: this file is tracked, and a
+// password committed once stays in the history even after it is deleted.
+const PASS = process.env.QUEUE_E2E_PASSWORD
+if (!PASS) {
+  console.error('Set QUEUE_E2E_PASSWORD (the shared e2e account password) and run again.')
+  process.exit(2)
+}
 const REGISTERED_VIA_DOCTOR = 'doctor_signup'
 const out = []
 const rec = (n, ok, note) => out.push({ n, ok, note })

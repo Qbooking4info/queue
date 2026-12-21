@@ -83,8 +83,8 @@ export function LinkDoctorForm({ clinicId, C, onCancel, onLinked, cancelLabel = 
 
       {error && (
         <div style={{ marginTop: 12, padding: '8px 12px', borderRadius: 8,
-          background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-          color: '#f07070', fontSize: 12 }}>{error}</div>
+          background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+          color: 'var(--danger)', fontSize: 12 }}>{error}</div>
       )}
 
       <div style={{ display: 'flex', gap: 8, marginTop: 20, justifyContent: 'flex-end' }}>
@@ -108,8 +108,8 @@ export function LinkDoctorForm({ clinicId, C, onCancel, onLinked, cancelLabel = 
 
       {error && (
         <div style={{ marginTop: 12, padding: '8px 12px', borderRadius: 8,
-          background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-          color: '#f07070', fontSize: 12 }}>{error}</div>
+          background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+          color: 'var(--danger)', fontSize: 12 }}>{error}</div>
       )}
 
       <div style={{ display: 'flex', gap: 8, marginTop: 20, justifyContent: 'flex-end' }}>

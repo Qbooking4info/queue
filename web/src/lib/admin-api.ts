@@ -131,6 +131,11 @@ export interface AdminHospital {
   logo_url: string | null
   bed_space_status: BedSpaceStatus
   bed_space_updated_at: string | null
+  // Emergency bed space as a count (20261213000003). NULL until the emergency
+  // desk has reported -- shown as "not reported", never as zero.
+  beds_free: number | null
+  beds_total: number | null
+  bed_space_reminder_minutes: number
 }
 
 export type BedSpaceStatus = 'enough' | 'limited' | 'very_limited' | 'none' | 'unknown'

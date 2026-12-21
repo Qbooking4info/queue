@@ -87,13 +87,13 @@ export function VideoCallPanel({ appointmentId, patientName }: Props) {
 
   if (phase === 'ended') {
     return (
-      <div className="bg-[#111915] border border-white/7 rounded-2xl p-6 text-center">
-        <CheckCircle2 size={28} className="mx-auto mb-2 text-green-400" />
+      <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 text-center">
+        <CheckCircle2 size={28} className="mx-auto mb-2 text-[var(--success)]" />
         <div className="font-bold text-sm">Consultation ended</div>
-        <div className="text-xs text-[#7A9089] mt-1">Appointment marked as completed</div>
+        <div className="text-xs text-[var(--text-muted)] mt-1">Appointment marked as completed</div>
         <button
           onClick={() => setPhase('idle')}
-          className="mt-4 text-xs text-[#4A6058] hover:text-white transition-colors"
+          className="mt-4 text-xs text-[var(--text-faint)] hover:text-[var(--foreground)] transition-colors"
         >
           Start new call
         </button>
@@ -103,25 +103,25 @@ export function VideoCallPanel({ appointmentId, patientName }: Props) {
 
   if (phase !== 'active' || !callData) {
     return (
-      <div className="bg-[#0A1218] border border-blue-500/20 rounded-2xl p-5">
+      <div className="bg-[var(--card)] border border-[var(--info-border)] rounded-2xl p-5">
         <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-[var(--info-bg)] border border-[var(--info-border)] flex items-center justify-center">
             <Monitor size={18} />
           </div>
           <div>
             <div className="font-bold text-sm">Virtual Consultation</div>
-            <div className="text-xs text-[#7A9089]">with {patientName}</div>
+            <div className="text-xs text-[var(--text-muted)]">with {patientName}</div>
           </div>
         </div>
         {error && (
-          <div className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2 mb-3">
+          <div className="text-xs text-[var(--danger)] bg-[var(--danger-bg)] border border-[var(--danger-border)] rounded-xl px-3 py-2 mb-3">
             {error}
           </div>
         )}
         <button
           onClick={startCall}
           disabled={phase === 'starting'}
-          className="w-full py-3 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-sm rounded-xl transition-all flex items-center justify-center gap-2"
+          className="w-full py-3 bg-[var(--accent)] hover:opacity-90 disabled:opacity-50 text-[var(--on-accent)] font-bold text-sm rounded-xl transition-all flex items-center justify-center gap-2"
         >
           {phase === 'starting' ? (
             <><Loader2 size={16} className="animate-spin" /> Starting call…</>
@@ -210,7 +210,7 @@ function CallOverlay({ appId, token, channelName, uid, patientName, endCallError
           <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}>
             <Monitor size={15} /> {patientName}
           </div>
-          <div style={{ fontSize: 12, marginTop: 3, color: connected ? '#4ade80' : '#7A9089', display: 'flex', alignItems: 'center', gap: 5 }}>
+          <div style={{ fontSize: 12, marginTop: 3, color: connected ? '#4ade80' : 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
             {connected
               ? <><Circle size={8} fill="#4ade80" strokeWidth={0} /> Connected · {fmt(elapsed)}</>
               : <><Loader2 size={12} className="animate-spin" /> Waiting for patient to join…</>}
@@ -230,7 +230,7 @@ function CallOverlay({ appId, token, channelName, uid, patientName, endCallError
         ) : (
           <div style={{
             width: '100%', height: '100%', display: 'flex', alignItems: 'center',
-            justifyContent: 'center', flexDirection: 'column', gap: 14, color: '#4A6058',
+            justifyContent: 'center', flexDirection: 'column', gap: 14, color: 'var(--text-faint)',
           }}>
             <User size={56} />
             <span style={{ fontSize: 14 }}>Waiting for {patientName} to join…</span>
@@ -246,7 +246,7 @@ function CallOverlay({ appId, token, channelName, uid, patientName, endCallError
           {cameraEnabled
             ? <LocalVideoTrack track={localCameraTrack} play style={{ width: '100%', height: '100%' }} />
             : (
-              <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#4A6058' }}>
+              <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-faint)' }}>
                 <CameraOff size={28} />
               </div>
             )
@@ -260,8 +260,8 @@ function CallOverlay({ appId, token, channelName, uid, patientName, endCallError
         justifyContent: 'center', gap: 12, background: 'rgba(0,0,0,0.5)',
       }}>
         {endCallError && (
-          <div style={{ fontSize: 12, color: '#f07070', background: 'rgba(220,60,60,0.15)',
-            border: '1px solid rgba(220,60,60,0.3)', borderRadius: 8, padding: '6px 14px',
+          <div style={{ fontSize: 12, color: 'var(--danger)', background: 'rgba(220,60,60,0.15)',
+            border: '1px solid var(--danger-border)', borderRadius: 8, padding: '6px 14px',
             maxWidth: 320, textAlign: 'center' }}>
             {endCallError}
           </div>

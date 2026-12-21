@@ -21,15 +21,44 @@ import { todayLocalDate } from '@/lib/dashboard-utils'
 // under an advisory lock per (doctor, day). Computing them here in JS raced two
 // concurrent check-ins against each other (both could read "0 others ahead" before
 // either write landed) and produced duplicate queue_position values.
+// A booking a hospital has not approved yet must not reach the queue: checking
+// it in would put the patient in front of a doctor on the strength of a request
+// nobody accepted. The database guard only makes 'rejected' final, so this is
+// the only place the distinction is enforced.
+//
+// 'expired' belongs here too, and did not before. 20261124000001 added that
+// state for an approval nobody ever decided, and its cron closes one out when
+// the booking's date simply goes by -- which leaves status = 'pending' with
+// approval_status = 'expired'. 'pending' is a checked-in-able status, so an
+// undecided booking BECAME queueable at the moment it expired. The patient
+// would have been put in front of a doctor on a request the hospital never
+// accepted, with no approval step left to catch it.
+const UNAPPROVED = ['pending_approval', 'pending_review', 'expired']
+
 export async function checkInAppointment(
   db: ReturnType<typeof createAdminClient>, appointmentId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const { data: appt, error: fetchErr } = await db
     .from('appointments')
-    .select('status')
+    .select('status, approval_status')
     .eq('id', appointmentId)
     .single()
   if (fetchErr || !appt) return { ok: false, error: 'Appointment not found' }
+
+  const approval = (appt as { approval_status?: string | null }).approval_status
+  if (approval === 'expired') {
+    return {
+      ok: false,
+      error: 'This booking closed without anyone approving it, so it cannot be checked in. '
+        + 'Book the patient in again as a walk-in, or reschedule it to today.',
+    }
+  }
+  if (approval && UNAPPROVED.includes(approval)) {
+    return { ok: false, error: 'This booking is still waiting for the hospital to approve it.' }
+  }
+  if (approval === 'rejected') {
+    return { ok: false, error: 'This booking was rejected and cannot be checked in.' }
+  }
 
   const checkInDate = todayLocalDate()
 

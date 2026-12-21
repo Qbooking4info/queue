@@ -2,33 +2,54 @@
 import { useState, useEffect } from 'react'
 import { useTheme } from '@/contexts/ThemeContext'
 import { BedDouble, AlertTriangle } from 'lucide-react'
-import { BedSpaceWidget, STATUS_META, minutesAgo, STALE_MINUTES, type BedSpaceStatus } from './BedSpaceWidget'
+import {
+  BedSpaceWidget, STATUS_META, minutesAgo, bedSpaceDue, describeBeds,
+  DEFAULT_REMINDER_MINUTES, type BedSpaceStatus, type BedSpaceState,
+} from './BedSpaceWidget'
 
 // Clickable summary tile for the Overview page -- opens a modal with the full
 // BedSpaceWidget rather than embedding all four buttons inline, so it reads as
 // one quick-action among the rest of the page instead of dominating it.
-export function BedSpaceCard({ hospitalId, status, updatedAt }: {
+export function BedSpaceCard({ hospitalId, status, updatedAt, free, total, reminderMinutes }: {
   hospitalId: string
   status: BedSpaceStatus
   updatedAt: string | null
+  free?: number | null
+  total?: number | null
+  reminderMinutes?: number
 }) {
   const { theme: C } = useTheme()
-  const [open,       setOpen]       = useState(false)
-  const [liveStatus, setLiveStatus] = useState(status)
-  const [liveUpdatedAt, setLiveUpdatedAt] = useState(updatedAt)
+  const [open, setOpen] = useState(false)
+  const [live, setLive] = useState<BedSpaceState>({
+    beds_free: free ?? null,
+    beds_total: total ?? null,
+    bed_space_status: status,
+    bed_space_updated_at: updatedAt,
+    bed_space_reminder_minutes: reminderMinutes ?? DEFAULT_REMINDER_MINUTES,
+  })
   const [, forceTick] = useState(0)
 
-  useEffect(() => setLiveStatus(status), [status])
-  useEffect(() => setLiveUpdatedAt(updatedAt), [updatedAt])
+  useEffect(() => {
+    setLive({
+      beds_free: free ?? null,
+      beds_total: total ?? null,
+      bed_space_status: status,
+      bed_space_updated_at: updatedAt,
+      bed_space_reminder_minutes: reminderMinutes ?? DEFAULT_REMINDER_MINUTES,
+    })
+  }, [status, updatedAt, free, total, reminderMinutes])
 
   useEffect(() => {
     const t = setInterval(() => forceTick(n => n + 1), 15000)
     return () => clearInterval(t)
   }, [])
 
+  const liveUpdatedAt = live.bed_space_updated_at
   const elapsed = minutesAgo(liveUpdatedAt)
-  const stale = elapsed === null || elapsed >= STALE_MINUTES
-  const meta = STATUS_META[liveStatus] ?? STATUS_META.unknown
+  // "Stale" is now the hospital's own chosen reminder interval, not a fixed 2 minutes.
+  const stale = bedSpaceDue(liveUpdatedAt, live.bed_space_reminder_minutes)
+  const counts = describeBeds(live.beds_free, live.beds_total)
+  const meta = STATUS_META[live.bed_space_status] ?? STATUS_META.unknown
 
   return (
     <>
@@ -56,7 +77,7 @@ export function BedSpaceCard({ hospitalId, status, updatedAt }: {
             <span style={{ fontSize: 13.5, fontWeight: 700, color: C.text }}>Emergency Bed Space</span>
             <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 9px', borderRadius: 99,
               background: stale ? C.red + '22' : C.accentLight,
-              color: stale ? C.red : C.accent }}>{meta.label}</span>
+              color: stale ? C.red : C.accent }}>{counts ?? meta.label}</span>
           </div>
           <div className={stale ? 'bedspace-flash-text' : undefined} style={{ fontSize: 11.5, color: stale ? C.red : C.textMuted, marginTop: 2,
             display: 'flex', alignItems: 'center', gap: 4, fontWeight: stale ? 600 : 400,
@@ -93,10 +114,14 @@ export function BedSpaceCard({ hospitalId, status, updatedAt }: {
                 color: C.textMuted, fontSize: 20, cursor: 'pointer', lineHeight: 1 }}>×</button>
             </div>
             <BedSpaceWidget
+              compact
               hospitalId={hospitalId}
-              initialStatus={liveStatus}
+              initialFree={live.beds_free}
+              initialTotal={live.beds_total}
+              initialStatus={live.bed_space_status}
               initialUpdatedAt={liveUpdatedAt}
-              onChange={(s, u) => { setLiveStatus(s); setLiveUpdatedAt(u) }}
+              initialReminderMinutes={live.bed_space_reminder_minutes}
+              onChange={setLive}
             />
           </div>
         </div>

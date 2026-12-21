@@ -1,56 +1,64 @@
 import { useState, useEffect, useCallback } from 'react'
-import { View, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native'
-import { Text, TextInput } from '@queue/shared/components/ui/Typography'
-import { SafeAreaView } from 'react-native-safe-area-context'
-import { Ionicons } from '@expo/vector-icons'
+import { View, ScrollView, ActivityIndicator } from 'react-native'
+import { Text } from '@queue/shared/components/ui/Typography'
 import { HospitalsMap } from '@queue/shared/components/map/HospitalsMap'
 import { useTheme } from '@queue/shared/contexts/ThemeContext'
-import { useLocation, distanceKm, formatDistance } from '@queue/shared/contexts/LocationContext'
-import { HospitalCard } from '@queue/shared/components/hospital/HospitalCard'
-import type { DisplayHospital } from '@queue/shared/components/hospital/HospitalCard'
+import { useLocation, distanceKm } from '@queue/shared/contexts/LocationContext'
+import { HospitalCard, type DisplayHospital } from '@queue/shared/components/hospital/HospitalCard'
 import { DoctorListItem } from '@queue/shared/components/doctor/DoctorListItem'
-import { Dropdown, type DropdownOption } from '@queue/shared/components/ui/Dropdown'
-import { GridCard } from '@queue/shared/components/ui/GridCard'
 import { getHospitals, searchIndependentDoctors, type IndependentDoctor } from '@queue/shared/lib/api'
 import { toDisplayHospital } from '@queue/shared/lib/adapters'
 import { SkeletonCard } from '@queue/shared/components/ui/Skeleton'
 import { haptics } from '@queue/shared/lib/haptics'
-import { Header } from '@queue/shared/components/ui/v3'
+import {
+  Screen, AppBar, Body, Card, Hair, Seg, Chip, SearchField, IconBtn, Row, Empty, Mono,
+} from '@queue/shared/components/q'
+import { Pressable } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import {
+  SearchFilterSheet, EMPTY_FILTERS, activeFilterCount, describeFilters,
+  type SearchFilters,
+} from '@queue/shared/components/search/SearchFilterSheet'
 
 type Mode = 'hospitals' | 'doctors'
-type HospitalFilter = 'all' | 'virtual' | 'open' | 'hmo' | 'emergency'
-type DoctorFilter   = 'all' | 'virtual' | 'home_visit'
 
-// One dropdown replaces the old row of filter pills. The options differ by
-// side, because they are not the same question: a hospital can be "open now"
-// or take HMO, neither of which means anything for an independent doctor.
-const HOSPITAL_FILTERS: DropdownOption<HospitalFilter>[] = [
-  { key: 'all',       label: 'All hospitals' },
-  { key: 'virtual',   label: 'Offers virtual care' },
-  { key: 'open',      label: 'Open now' },
-  { key: 'hmo',       label: 'Accepts HMO' },
+// The two sides are not asking the same question: a hospital can be "open now"
+// or take HMO, neither of which means anything for an independent doctor. Only
+// these differ -- specialty, area, LGA and distance are the same question on
+// both sides and live in the shared sheet.
+const HOSPITAL_TOGGLES = [
+  { key: 'open', label: 'Open now' },
+  { key: 'virtual', label: 'Offers virtual care' },
+  { key: 'hmo', label: 'Accepts HMO' },
   { key: 'emergency', label: 'Emergency slots' },
 ]
 
-const DOCTOR_FILTERS: DropdownOption<DoctorFilter>[] = [
-  { key: 'all',        label: 'All doctors' },
-  { key: 'virtual',    label: 'Sees patients online' },
+const DOCTOR_TOGGLES = [
+  { key: 'virtual', label: 'Sees patients online' },
   { key: 'home_visit', label: 'Does home visits' },
 ]
+
+const TOGGLE_LABELS: Record<string, string> = Object.fromEntries(
+  [...HOSPITAL_TOGGLES, ...DOCTOR_TOGGLES].map(tg => [tg.key, tg.label]),
+)
 
 interface Props { navigation: any }
 
 export function SearchScreen({ navigation }: Props) {
-  const { theme: t }        = useTheme()
+  const { theme: t } = useTheme()
   const { coords, request } = useLocation()
 
   const [mode, setMode] = useState<Mode>('hospitals')
-  const [q, setQ]       = useState('')
-  const [hFilter, setHFilter] = useState<HospitalFilter>('all')
-  const [dFilter, setDFilter] = useState<DoctorFilter>('all')
-  const [viewMode, setViewMode] = useState<'list' | 'grid' | 'map'>('list')
+  const [q, setQ] = useState('')
+  // One set per mode. Switching tabs must not carry "Accepts HMO" over to a
+  // doctor search where it means nothing, nor silently drop an area the patient
+  // chose and will come back to.
+  const [hFilters, setHFilters] = useState<SearchFilters>(EMPTY_FILTERS)
+  const [dFilters, setDFilters] = useState<SearchFilters>(EMPTY_FILTERS)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [showMap, setShowMap] = useState(false)
 
-  const [all, setAll]         = useState<DisplayHospital[]>([])
+  const [all, setAll] = useState<DisplayHospital[]>([])
   const [doctors, setDoctors] = useState<IndependentDoctor[]>([])
   const [loading, setLoading] = useState(true)
   const [docLoading, setDocLoading] = useState(false)
@@ -68,46 +76,71 @@ export function SearchScreen({ navigation }: Props) {
   useEffect(() => { load() }, [load])
   useEffect(() => { if (!coords) request() }, [])
 
-  // Doctors are fetched server-side so the visit-type filter and the query are
-  // applied by the same route the specialty flow uses, rather than reimplemented
-  // here against a half-loaded list.
+  // Doctors are fetched server-side so the visit-type filter and the query go
+  // through the same route the specialty flow uses, rather than being
+  // reimplemented here against a half-loaded list.
   useEffect(() => {
     if (mode !== 'doctors') return
     let cancelled = false
     setDocLoading(true)
     searchIndependentDoctors({
       q: q.trim() || undefined,
-      visitType: dFilter === 'all' ? undefined : dFilter,
+      specialtyId: dFilters.specialtyId ?? undefined,
+      visitType: dFilters.toggles.length === 1
+        ? (dFilters.toggles[0] as 'virtual' | 'home_visit')
+        : undefined,
+      state: dFilters.state ?? undefined,
+      city: dFilters.city ?? undefined,
     })
       .then(res => { if (!cancelled) setDoctors(res) })
       .finally(() => { if (!cancelled) setDocLoading(false) })
     return () => { cancelled = true }
-  }, [mode, q, dFilter])
+  }, [mode, q, dFilters])
 
-  // Distance from GPS, used both for the label and for the sort below.
-  const withDistance = all.map(h => {
-    if (!coords || h.latitude == null || h.longitude == null) return h
-    const km = distanceKm(coords, { latitude: h.latitude!, longitude: h.longitude! })
-    return { ...h, distance: formatDistance(km), _km: km }
-  })
+  const km = (h: DisplayHospital) =>
+    coords && h.latitude != null && h.longitude != null
+      ? distanceKm(coords, { latitude: h.latitude, longitude: h.longitude })
+      : null
 
-  const results = (withDistance as (DisplayHospital & { _km?: number })[])
+  const place = (v: string | null | undefined) => v?.trim().toLowerCase() ?? ''
+
+  const results = all
+    .map(h => ({ ...h, _km: km(h) }))
     .filter(h => {
       const needle = q.trim().toLowerCase()
       const matchesQuery = !needle ||
         h.name.toLowerCase().includes(needle) ||
         h.specialty.toLowerCase().includes(needle) ||
         h.services.some(s => s.toLowerCase().includes(needle))
-      const matchesFilter =
-        hFilter === 'all'       ? true :
-        hFilter === 'virtual'   ? h.virtual :
-        hFilter === 'open'      ? h.tagType === 'open' :
-        hFilter === 'hmo'       ? (h.hmo ?? []).length > 0 :
-        hFilter === 'emergency' ? (h.emergencySlots ?? 0) > 0 : true
-      return matchesQuery && matchesFilter
+
+      // Every toggle must hold, not any: a patient who asks for open now AND
+      // accepts HMO wants both, and the old single-choice chip row could not
+      // express that at all.
+      const matchesToggles = hFilters.toggles.every(key =>
+        key === 'virtual' ? h.virtual :
+        key === 'open' ? h.tagType === 'open' :
+        key === 'hmo' ? (h.hmo ?? []).length > 0 :
+        key === 'emergency' ? (h.emergencySlots ?? 0) > 0 : true)
+
+      const matchesState = !hFilters.state || place(h.state) === place(hFilters.state)
+      const matchesCity = !hFilters.city || place(h.city) === place(hFilters.city)
+      // `lga` is not on the hospital payload yet (migration 20261202000001);
+      // city is checked as well so an LGA name that is also a city name still
+      // narrows instead of emptying the list.
+      const matchesLga = !hFilters.lga
+        || place((h as { lga?: string | null }).lga) === place(hFilters.lga)
+        || place(h.city) === place(hFilters.lga)
+
+      // A hospital with no coordinates is excluded from a distance filter
+      // rather than assumed near. It is still in the unfiltered list.
+      const withinDistance = hFilters.withinKm == null
+        || (h._km != null && h._km <= hFilters.withinKm)
+
+      return matchesQuery && matchesToggles && matchesState && matchesCity
+        && matchesLga && withinDistance
     })
-    // Nearest first. Hospitals with no coordinates sort last rather than being
-    // dropped -- a hospital missing a lat/lng is still somewhere you can go.
+    // Nearest first. A hospital with no coordinates sorts last rather than
+    // being dropped -- it is still somewhere you can go.
     .sort((a, b) => {
       if (a._km != null && b._km != null) return a._km - b._km
       if (a._km != null) return -1
@@ -115,255 +148,218 @@ export function SearchScreen({ navigation }: Props) {
       return a.name.localeCompare(b.name)
     })
 
+  /**
+   * The doctor list, with the parts the server cannot settle.
+   *
+   * A doctor has no position of their own -- theirs is wherever they practise --
+   * so their distance is the nearest of their hospitals, computed from the
+   * coords the search payload now carries.
+   */
+  const doctorResults = doctors
+    .map(d => {
+      const options = coords
+        ? d.hospitals
+            .filter(h => h.latitude != null && h.longitude != null)
+            .map(h => distanceKm(coords, { latitude: h.latitude as number, longitude: h.longitude as number }))
+        : []
+      return { d, _km: options.length ? Math.min(...options) : null }
+    })
+    .filter(({ d, _km }) => {
+      // Both toggles on means the server was given neither, so apply the union.
+      if (dFilters.toggles.length === 2
+        && !(d.acceptsDirectVirtual || d.acceptsDirectHomeVisit)) return false
+      if (dFilters.lga) {
+        const needle = place(dFilters.lga)
+        const hit = d.hospitals.some(h =>
+          place((h as { lga?: string | null }).lga) === needle || place(h.city) === needle)
+        if (!hit) return false
+      }
+      if (dFilters.withinKm != null && (_km == null || _km > dFilters.withinKm)) return false
+      return true
+    })
+    .sort((a, b) => {
+      // Only sorted by distance when distance was asked for; otherwise the list
+      // keeps the server's alphabetical order, which is what someone scanning
+      // for a name expects.
+      if (dFilters.withinKm == null) return 0
+      return (a._km ?? Infinity) - (b._km ?? Infinity)
+    })
+
   const mappable = results.filter(h => h.latitude != null && h.longitude != null)
   const mapCenter = coords
     ? { latitude: coords.latitude, longitude: coords.longitude }
     : mappable.length > 0
       ? { latitude: mappable[0].latitude!, longitude: mappable[0].longitude! }
-      : { latitude: 6.5244, longitude: 3.3792 } // Lagos default
+      : { latitude: 6.5244, longitude: 3.3792 } // Lagos
 
   const showingHospitals = mode === 'hospitals'
-  // Map has no meaning on the doctors side, so a mode switch drops back to the
-  // grid rather than showing an empty map the user has to escape from.
-  const effectiveView = !showingHospitals && viewMode === 'map' ? 'grid' : viewMode
-  const count = showingHospitals ? results.length : doctors.length
+  const count = showingHospitals ? results.length : doctorResults.length
+  const filters = showingHospitals ? hFilters : dFilters
+  const setFilters = showingHospitals ? setHFilters : setDFilters
+  const filterCount = activeFilterCount(filters)
+  const applied = describeFilters(filters, TOGGLE_LABELS)
+  // The map only means something for hospitals: independent doctors carry no
+  // coordinates, so a map of them is always empty.
+  const mapping = showingHospitals && showMap
 
   return (
-    <SafeAreaView edges={['left', 'right', 'bottom']} style={[styles.safe, { backgroundColor: t.canvasBg }]}>
-      <Header title="Find care" onBack={navigation?.canGoBack?.() ? () => navigation.goBack() : undefined} />
-      <View style={[styles.container, { backgroundColor: t.canvasBg }]}>
+    <Screen>
+      <AppBar
+        large title="Find care"
+        right={showingHospitals
+          ? <IconBtn
+              name={mapping ? 'list-outline' : 'map-outline'}
+              label={mapping ? 'Show the list' : 'Show the map'}
+              onPress={() => { haptics.tap(); setShowMap(m => !m) }}
+            />
+          : undefined}
+      />
 
-        <View style={[styles.inputWrap, { backgroundColor: t.inputBg, borderColor: t.inputBorder }]}>
-          <Ionicons name="search-outline" size={15} color={t.textMuted} />
-          <TextInput
-            value={q} onChangeText={setQ}
-            placeholder={showingHospitals ? 'Hospital, specialty, service…' : 'Doctor name or specialty…'}
-            placeholderTextColor={t.textMuted}
-            style={[styles.input, { color: t.textPrimary }]}
-          />
-          {!!q && (
-            <TouchableOpacity onPress={() => setQ('')} accessibilityLabel="Clear search" hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Ionicons name="close" size={16} color={t.textMuted} />
-            </TouchableOpacity>
-          )}
-        </View>
+      <SearchField
+        value={q} onChangeText={setQ}
+        placeholder={showingHospitals ? 'Search hospitals or doctors' : 'Doctor name or specialty…'}
+      />
 
-        <TouchableOpacity onPress={() => { haptics.tap(); navigation.navigate('SpecialtyBrowse') }}
+      <Seg<Mode>
+        value={mode} onChange={m => { haptics.tap(); setMode(m) }}
+        options={[{ key: 'hospitals', label: 'Hospitals' }, { key: 'doctors', label: 'Doctors' }]}
+      />
+
+      {/* The way in, plus what is applied. The old row held four single-choice
+          chips and could not express "open now AND accepts HMO", let alone a
+          specialty, an area and a distance. */}
+      <ScrollView
+        horizontal showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'center' }}
+        style={{ flexGrow: 0 }}>
+        <Pressable
+          onPress={() => { haptics.tap(); setSheetOpen(true) }}
           accessibilityRole="button"
-          style={[styles.specialtyBanner, { backgroundColor: t.cardBg, borderColor: t.cardBorder }]}>
-          <Ionicons name="grid-outline" size={15} color={t.accent} />
-          <Text style={[styles.specialtyBannerText, { color: t.textPrimary }]}>Browse by Specialty</Text>
-          <Text style={{ color: t.accent, fontSize: 16, marginLeft: 'auto' }}>›</Text>
-        </TouchableOpacity>
+          accessibilityLabel={filterCount > 0 ? `Filters, ${filterCount} applied` : 'Filters'}
+          style={{
+            flexDirection: 'row', alignItems: 'center', gap: 6,
+            minHeight: 36, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1,
+            borderColor: filterCount > 0 ? t.q.primary : t.q.line,
+            backgroundColor: filterCount > 0 ? t.q.sel : 'transparent',
+          }}
+        >
+          <Ionicons name="options-outline" size={15} color={filterCount > 0 ? t.q.primary : t.q.ink70} />
+          <Text style={{ fontSize: 13.5, fontWeight: '600', color: filterCount > 0 ? t.q.primary : t.q.ink70 }}>
+            Filters
+          </Text>
+          {filterCount > 0 && <Mono size={11.5} weight="700" color={t.q.primary}>{filterCount}</Mono>}
+        </Pressable>
 
-        {/* Hospitals / Independent Doctors -- the same split the specialty
-            results screen uses, lifted up here so it applies to the whole
-            Find care page rather than only after picking a specialty. */}
-        <View style={[styles.toggle, { backgroundColor: t.cardBg, borderColor: t.cardBorder }]}>
-          {(['hospitals', 'doctors'] as Mode[]).map(m => (
-            <TouchableOpacity key={m} onPress={() => { haptics.tap(); setMode(m) }}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: mode === m }}
-              style={[styles.toggleTab, mode === m && { backgroundColor: t.accentBg }]}>
-              <Ionicons name={m === 'hospitals' ? 'business-outline' : 'medkit-outline'} size={14}
-                color={mode === m ? t.accent : t.textMuted} />
-              <Text style={{ fontSize: 12, fontWeight: '700', color: mode === m ? t.accent : t.textMuted }}>
-                {m === 'hospitals' ? 'Hospitals' : 'Independent Doctors'}
+        {applied.map(label => (
+          <Chip key={label} label={label} on onPress={() => { haptics.tap(); setSheetOpen(true) }} />
+        ))}
+        {filterCount > 0 && (
+          <Chip label="Clear" icon="close-outline"
+            onPress={() => { haptics.tap(); setFilters(EMPTY_FILTERS) }} />
+        )}
+      </ScrollView>
+
+      {mapping ? (
+        <HospitalsMap
+          style={{ flex: 1, borderRadius: 16, marginHorizontal: 16, marginBottom: 16 }}
+          initialRegion={{ ...mapCenter, latitudeDelta: 0.15, longitudeDelta: 0.15 }}
+          showsUserLocation={!!coords}
+          markers={mappable.map(h => ({
+            id: String(h.id), latitude: h.latitude!, longitude: h.longitude!,
+            title: h.name, subtitle: h.specialty,
+          }))}
+          onMarkerPress={id => {
+            const h = mappable.find(m => String(m.id) === id)
+            if (h) navigation.navigate('HospitalProfile', { hospital: h })
+          }}
+        />
+      ) : (
+        <Body>
+          {!(loading || docLoading) && (
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', paddingHorizontal: 20, paddingTop: 4, paddingBottom: 8 }}>
+              <Text style={{ flex: 1, fontSize: 12, color: t.q.ink60 }}>
+                {count} {showingHospitals
+                  ? `${count === 1 ? 'hospital' : 'hospitals'}${coords ? ', nearest first' : ''}`
+                  : count === 1 ? 'doctor' : 'doctors'}
               </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <View style={styles.controlRow}>
-          {showingHospitals ? (
-            <Dropdown<HospitalFilter>
-              label="Filter hospitals" icon="filter-outline"
-              value={hFilter} options={HOSPITAL_FILTERS} onChange={setHFilter}
-              style={{ flex: 1 }}
-            />
-          ) : (
-            <Dropdown<DoctorFilter>
-              label="Filter doctors" icon="filter-outline"
-              value={dFilter} options={DOCTOR_FILTERS} onChange={setDFilter}
-              style={{ flex: 1 }}
-            />
+            </View>
           )}
 
-          {/* List and grid apply to both sides. Map is hospitals-only:
-              independent doctors carry no coordinates, so a map of them would
-              always be empty. */}
-          <View style={[styles.viewToggle, { backgroundColor: t.cardBg, borderColor: t.cardBorder }]}>
-            <TouchableOpacity onPress={() => { haptics.tap(); setViewMode('list') }}
-              accessibilityRole="button" accessibilityLabel="List view"
-              accessibilityState={{ selected: viewMode === 'list' }}
-              style={[styles.toggleBtn, viewMode === 'list' && { backgroundColor: t.accentBg }]}>
-              <Ionicons name="list-outline" size={15} color={viewMode === 'list' ? t.accent : t.textMuted} />
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => { haptics.tap(); setViewMode('grid') }}
-              accessibilityRole="button" accessibilityLabel="Grid view"
-              accessibilityState={{ selected: viewMode === 'grid' }}
-              style={[styles.toggleBtn, viewMode === 'grid' && { backgroundColor: t.accentBg }]}>
-              <Ionicons name="grid-outline" size={15} color={viewMode === 'grid' ? t.accent : t.textMuted} />
-            </TouchableOpacity>
-            {showingHospitals && (
-              <TouchableOpacity onPress={() => { haptics.tap(); setViewMode('map') }}
-                accessibilityRole="button" accessibilityLabel="Map view"
-                accessibilityState={{ selected: viewMode === 'map' }}
-                style={[styles.toggleBtn, viewMode === 'map' && { backgroundColor: t.accentBg }]}>
-                <Ionicons name="map-outline" size={15} color={viewMode === 'map' ? t.accent : t.textMuted} />
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-
-        {!(loading || docLoading) && (
-          <Text style={[styles.resultCount, { color: t.textMuted }]}>
-            {count} {showingHospitals
-              ? `hospital${count === 1 ? '' : 's'}${coords ? ', nearest first' : ''}`
-              : `doctor${count === 1 ? '' : 's'}`}
-          </Text>
-        )}
-
-        {showingHospitals ? (
-          loading ? (
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1, paddingHorizontal: 20 }}>
-              <SkeletonCard />
-              <SkeletonCard />
-              <SkeletonCard />
-            </ScrollView>
-          ) : effectiveView === 'map' ? (
-            <HospitalsMap
-              style={{ flex: 1, borderRadius: 16, marginHorizontal: 20, marginBottom: 16 }}
-              initialRegion={{ ...mapCenter, latitudeDelta: 0.15, longitudeDelta: 0.15 }}
-              showsUserLocation={!!coords}
-              markers={mappable.map(h => ({
-                id: String(h.id), latitude: h.latitude!, longitude: h.longitude!,
-                title: h.name, subtitle: h.specialty,
-              }))}
-              onMarkerPress={id => {
-                const h = mappable.find(m => String(m.id) === id)
-                if (h) navigation.navigate('HospitalProfile', { hospital: h })
-              }}
-            />
-          ) : (
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1, paddingHorizontal: 20 }}>
-              {results.length === 0 && (
-                <Empty theme={t} icon="business-outline" title="No hospitals found"
-                  sub={q.trim() ? `Nothing matches “${q.trim()}”.` : 'Try a different filter.'} />
-              )}
-
-              {effectiveView === 'grid' ? (
-                <View style={styles.grid}>
-                  {results.map(h => (
-                    <GridCard
-                      key={String(h.id)}
-                      kind="hospital"
-                      uri={h.logoUrl}
-                      hospital={{ type: h.hospitalType, ownership: h.ownership, clinicModel: h.clinic_model }}
-                      title={h.name}
-                      subtitle={h.distance}
-                      rating={h.rating}
-                      reviews={h.reviews}
-                      badge={h.tagType === 'open' ? { label: 'Open now', tone: 'online' } : null}
-                      actionLabel="Book"
-                      onPress={() => { haptics.tap(); navigation.navigate('HospitalProfile', { hospital: h }) }}
-                    />
-                  ))}
-                  {/* Keeps a lone tile on the last row at half width instead of
-                      stretching it across the full row. */}
-                  {results.length % 2 === 1 && <View style={{ flexGrow: 1, flexBasis: '45%' }} />}
-                </View>
-              ) : (
-                results.map(h => (
-                  <HospitalCard key={String(h.id)} hospital={h}
-                    onPress={() => { haptics.tap(); navigation.navigate('HospitalProfile', { hospital: h }) }} />
-                ))
-              )}
-              <View style={{ height: 32 }} />
-            </ScrollView>
-          )
-        ) : docLoading ? (
-          <ActivityIndicator color={t.accent} style={{ marginTop: 40 }} />
-        ) : (
-          <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
-            {doctors.length === 0 && (
-              <Empty theme={t} icon="medkit-outline" title="No independent doctors found"
-                sub={q.trim() ? `Nothing matches “${q.trim()}”.` : 'No doctors currently accept direct bookings with that filter.'} />
-            )}
-            {effectiveView === 'grid' ? (
-              <View style={[styles.grid, { paddingHorizontal: 20 }]}>
-                {doctors.map(d => (
-                  <GridCard
-                    key={d.userId}
-                    kind="doctor"
-                    uri={d.avatarUrl}
-                    gender={d.gender}
-                    title={`${d.title ? d.title + ' ' : ''}${d.fullName}`}
-                    subtitle={d.specialty?.name ?? 'General Practice'}
-                    rating={d.avgRating}
-                    reviews={d.reviewCount}
-                    badge={d.acceptsDirectVirtual ? { label: 'Online', tone: 'online' } : null}
-                    actionLabel="Book"
-                    onPress={() => { haptics.tap(); navigation.navigate('DoctorProfile', { userId: d.userId }) }}
-                  />
-                ))}
-                {doctors.length % 2 === 1 && <View style={{ flexGrow: 1, flexBasis: '45%' }} />}
-              </View>
+          {showingHospitals ? (
+            loading ? (
+              <View style={{ marginHorizontal: 16, gap: 12 }}><SkeletonCard /><SkeletonCard /><SkeletonCard /></View>
             ) : (
-              doctors.map(d => (
-                <DoctorListItem key={d.userId} doctor={d}
-                  onPress={() => { haptics.tap(); navigation.navigate('DoctorProfile', { userId: d.userId }) }} />
-              ))
-            )}
-            <View style={{ height: 32 }} />
-          </ScrollView>
-        )}
-      </View>
-    </SafeAreaView>
+              <>
+                <Card>
+                  <Row icon="grid-outline" title="Browse by specialty"
+                    sub="Cardiology, paediatrics, ENT and the rest" chevron
+                    onPress={() => { haptics.tap(); navigation.navigate('SpecialtyBrowse') }} />
+                </Card>
+                <View style={{ height: 12 }} />
+                {results.length === 0 ? (
+                  <Card>
+                    <Empty icon="business-outline" title="No hospitals match that"
+                      body={q.trim() ? `Nothing matches “${q.trim()}”.` : 'Try clearing the filter.'}
+                      action={filterCount > 0 ? 'Clear the filters' : undefined}
+                      onAction={() => setFilters(EMPTY_FILTERS)} />
+                  </Card>
+                ) : (
+                  <Card>
+                    {results.map((h, i) => (
+                      <View key={String(h.id)}>
+                        {i > 0 && <Hair />}
+                        <HospitalCard hospital={h} distanceKm={h._km}
+                          onPress={() => { haptics.tap(); navigation.navigate('HospitalProfile', { hospital: h }) }} />
+                      </View>
+                    ))}
+                  </Card>
+                )}
+              </>
+            )
+          ) : docLoading ? (
+            <ActivityIndicator color={t.q.primary} style={{ marginTop: 40 }} />
+          ) : doctorResults.length === 0 ? (
+            <Card>
+              <Empty icon="medkit-outline" title="No doctors match that"
+                body={filterCount > 0
+                  ? 'Nothing fits every filter. Widening the distance or the area usually helps most.'
+                  : q.trim() ? `Nothing matches “${q.trim()}”.` : 'Try a specialty instead.'}
+                action={filterCount > 0 ? 'Clear the filters' : 'Browse by specialty'}
+                onAction={() => filterCount > 0
+                  ? setFilters(EMPTY_FILTERS)
+                  : navigation.navigate('SpecialtyBrowse')} />
+            </Card>
+          ) : (
+            <Card>
+              {doctorResults.map(({ d, _km }, i) => (
+                <View key={d.userId}>
+                  {i > 0 && <Hair />}
+                  <DoctorListItem
+                    doctor={d}
+                    distanceKm={_km ?? undefined}
+                    onPress={() => { haptics.tap(); navigation.navigate('DoctorProfile', { userId: d.userId }) }} />
+                </View>
+              ))}
+            </Card>
+          )}
+        </Body>
+      )}
+
+      {sheetOpen && (
+        <SearchFilterSheet
+          title={showingHospitals ? 'Find a hospital' : 'Find a doctor'}
+          value={filters}
+          onApply={setFilters}
+          onClose={() => setSheetOpen(false)}
+          // Specialty narrows doctors. For a hospital it is a property of the
+          // doctors inside it, and "Browse by specialty" already exists above
+          // the list as its own route.
+          showSpecialty={!showingHospitals}
+          toggles={showingHospitals ? HOSPITAL_TOGGLES : DOCTOR_TOGGLES}
+          hasCoords={!!coords}
+          onRequestLocation={request}
+        />
+      )}
+    </Screen>
   )
 }
-
-function Empty({ theme: t, icon, title, sub }: {
-  theme: any; icon: React.ComponentProps<typeof Ionicons>['name']; title: string; sub: string
-}) {
-  return (
-    <View style={{ alignItems: 'center', paddingVertical: 48, paddingHorizontal: 32, gap: 8 }}>
-      <Ionicons name={icon} size={34} color={t.textMuted} style={{ opacity: 0.5 }} />
-      <Text style={{ fontSize: 15, fontWeight: '700', color: t.textPrimary }}>{title}</Text>
-      <Text style={{ fontSize: 13, color: t.textMuted, textAlign: 'center', lineHeight: 19 }}>{sub}</Text>
-    </View>
-  )
-}
-
-const styles = StyleSheet.create({
-  safe:      { flex: 1 },
-  container: { flex: 1 },
-  inputWrap: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14,
-    paddingHorizontal: 14, paddingVertical: 11, marginBottom: 12, borderWidth: 1, marginHorizontal: 20,
-  },
-  input: { flex: 1, fontSize: 13 },
-  specialtyBanner: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14,
-    paddingHorizontal: 14, paddingVertical: 12, marginBottom: 12, borderWidth: 1, marginHorizontal: 20,
-  },
-  specialtyBannerText: { fontSize: 13, fontWeight: '700' },
-  toggle: {
-    flexDirection: 'row', marginHorizontal: 20, marginBottom: 12,
-    borderRadius: 12, borderWidth: 1, overflow: 'hidden',
-  },
-  toggleTab: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    gap: 6, paddingVertical: 11,
-  },
-  controlRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    paddingHorizontal: 20, marginBottom: 12,
-  },
-  viewToggle: { flexDirection: 'row', borderRadius: 10, borderWidth: 1, overflow: 'hidden' },
-  toggleBtn:  { paddingHorizontal: 10, paddingVertical: 8 },
-  resultCount: { fontSize: 11, marginBottom: 10, paddingHorizontal: 20 },
-  // Two columns via wrap rather than FlatList numColumns: this sits inside a
-  // ScrollView, and nesting a VirtualizedList in one breaks its windowing.
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-})

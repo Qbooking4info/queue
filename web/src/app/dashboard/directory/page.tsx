@@ -203,7 +203,7 @@ export default function DirectoryPage() {
                   </div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', flexShrink: 0 }}>
                     <button onClick={() => reverify(e)} disabled={busy === e.id}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700, padding: '7px 11px', borderRadius: 9, cursor: 'pointer', color: '#00A854', background: '#00A85414', border: '1px solid #00A85444' }}>
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700, padding: '7px 11px', borderRadius: 9, cursor: 'pointer', color: 'var(--success)', background: '#00A85414', border: '1px solid #00A85444' }}>
                       <ShieldCheck size={13} /> Re-verify
                     </button>
                     <button onClick={() => toggleActive(e)} disabled={busy === e.id}

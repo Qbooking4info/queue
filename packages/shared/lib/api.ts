@@ -18,6 +18,8 @@ export type HospitalWithDoctors = Hospital & { latitude?: number | null; longitu
   is_24_hours?: boolean | null
   bed_space_status?: BedSpaceStatus | null
   bed_space_updated_at?: string | null
+  beds_free?: number | null
+  beds_total?: number | null
   hospital_specialties?: { specialty: { name: string; icon: string | null } | null }[]
   services?: { name: string; is_active: boolean | null }[]
 }
@@ -36,7 +38,7 @@ const HOSPITAL_SELECT = 'id, name, slug, address, city, state, country, phone, w
   'type, description, logo_url, cover_url, latitude, longitude, ' +
   'accepts_virtual, emergency_hours, opd_fee, avg_rating, review_count, is_verified, ' +
   'is_24_hours, daily_booking_limit, approval_mode, requires_referral, clinic_model, ' +
-  'bed_space_status, bed_space_updated_at, ' +
+  'bed_space_status, bed_space_updated_at, beds_free, beds_total, ' +
   `doctors(${DOCTOR_SELECT}), ` +
   'hospital_specialties(specialty:specialties!hospital_specialties_specialty_id_fkey(name, icon)), ' +
   'services(name, is_active)'
@@ -379,6 +381,30 @@ export async function getNextAppointment(
   return data as any
 }
 
+/**
+ * How many upcoming appointments this patient has, counting the next one.
+ *
+ * The home screen shows a single "next visit" card, which was the whole story
+ * while a patient could only hold one live booking per hospital. Now that a
+ * course of treatment can be booked in one go -- and that staff and doctors can
+ * book dates into it from their side -- a patient can have three visits ahead
+ * of them and see only the soonest. The count is what lets that card say so.
+ *
+ * Head-only, so it costs a count and not a second page of rows. Same date and
+ * status window as getNextAppointment, so the two can never disagree about
+ * whether something is upcoming.
+ */
+export async function countUpcomingAppointments(patientId: string): Promise<number> {
+  const today = todayLocalDate()
+  const { count } = await supabase
+    .from('appointments')
+    .select('id', { count: 'exact', head: true })
+    .eq('patient_id', patientId)
+    .gte('appointment_date', today)
+    .in('status', ['confirmed', 'pending'])
+  return count ?? 0
+}
+
 // The patient's own appointment that's actually IN the queue today (checked in
 // or already being seen) -- disjoint from getNextAppointment's 'confirmed'/
 // 'pending' filter by construction, so the two never both match the same row.
@@ -436,6 +462,31 @@ async function recoverDuplicateEmergencyBooking(error: { code?: string; message:
   return { ok: true, id: existing.id, bookingRef: existing.booking_ref, approvalStatus: existing.approval_status, duplicate: true }
 }
 
+/**
+ * A new booking starts as `pending` and is not a real booking until it is paid
+ * for.
+ *
+ * Payment comes first now: the patient pays, and the payment is what promotes
+ * the row to `confirmed` (web/src/lib/payments-settle.ts, which every settling
+ * path shares). A row that is never paid for is cancelled by the hold sweep in
+ * /api/payments/reconcile, so nobody keeps a booking they did not pay for.
+ *
+ * The row still has to be created BEFORE the money moves, because Paystack
+ * checkout is an external page the patient can abandon: something durable has
+ * to exist for the webhook, the verify call and the reconcile sweep to settle
+ * against, and `payments.appointment_id` is that key everywhere in this system.
+ * It also holds the slot while they are paying, which is what stops two people
+ * paying for one arrival window.
+ *
+ * The one exception is an emergency, which is confirmed on creation with no
+ * payment gate. Nobody is turned away from an emergency over money, and a
+ * sweep that could cancel an emergency booking for non-payment would be
+ * indefensible -- so the sweep excludes them too.
+ */
+function initialStatusFor(urgency?: string): 'pending' | 'confirmed' {
+  return urgency === 'emergency' ? 'confirmed' : 'pending'
+}
+
 export async function createAppointment(payload: {
   patientId:           string
   doctorId:            string
@@ -454,7 +505,9 @@ export async function createAppointment(payload: {
 }): Promise<BookingResult> {
   const bookingRef     = bookingRefFor('QUE')
   const approvalStatus = payload.approvalMode === 'manual' ? 'pending_approval' : 'auto_approved'
-  const status         = approvalStatus === 'auto_approved' ? 'confirmed' : 'pending'
+  // Was: confirmed as soon as the hospital auto-approves, paid or not. Payment
+  // is what confirms a booking now -- see initialStatusFor above.
+  const status         = initialStatusFor(payload.urgency)
 
   const { data, error } = await supabase
     .from('appointments')
@@ -511,7 +564,7 @@ export async function createHospitalAppointment(payload: {
 }): Promise<BookingResult> {
   const bookingRef     = bookingRefFor('OPD')
   const approvalStatus = payload.approvalMode === 'manual' ? 'pending_approval' : 'auto_approved'
-  const status         = 'pending'
+  const status         = initialStatusFor(payload.urgency)
 
   const { data, error } = await supabase
     .from('appointments')
@@ -577,7 +630,17 @@ export interface IndependentDoctor {
   // doctors show up here any more (see GET /api/public/doctors/search) --
   // a hospital-only doctor has acceptsDirectVirtual/HomeVisit both false and
   // must be booked by going through one of these hospitals instead.
-  hospitals: { id: string; name: string }[]
+  // city/state/coords come along so the search can filter by area and sort by
+  // distance: a doctor has no location of their own, theirs is wherever they
+  // practise, and that may be more than one place.
+  hospitals: {
+    id: string
+    name: string
+    city?: string | null
+    state?: string | null
+    latitude?: number | null
+    longitude?: number | null
+  }[]
   virtualFee: number | null
   homeVisitFee: number | null
   acceptsDirectVirtual: boolean
@@ -594,10 +657,42 @@ export interface IndependentDoctorProfile extends IndependentDoctor {
 // public-data getters in this file, since replicating that check client-side
 // would mean shipping the raw phone column to any anon-key holder regardless
 // of the doctor's show_phone_to_patients setting.
+/** States and areas that actually have hospitals in them. See /api/public/areas. */
+export interface AreaOption { name: string; count: number }
+
+export async function listAreaStates(): Promise<{ states: AreaOption[]; hasLga: boolean }> {
+  if (!API_URL) return { states: [], hasLga: false }
+  try {
+    const res = await fetch(`${API_URL}/api/public/areas`)
+    if (!res.ok) return { states: [], hasLga: false }
+    const body = await res.json()
+    return { states: (body.states ?? []) as AreaOption[], hasLga: !!body.hasLga }
+  } catch {
+    return { states: [], hasLga: false }
+  }
+}
+
+export async function listAreasInState(
+  state: string,
+): Promise<{ cities: AreaOption[]; lgas: AreaOption[] }> {
+  if (!API_URL) return { cities: [], lgas: [] }
+  try {
+    const res = await fetch(`${API_URL}/api/public/areas?state=${encodeURIComponent(state)}`)
+    if (!res.ok) return { cities: [], lgas: [] }
+    const body = await res.json()
+    return { cities: (body.cities ?? []) as AreaOption[], lgas: (body.lgas ?? []) as AreaOption[] }
+  } catch {
+    return { cities: [], lgas: [] }
+  }
+}
+
 export async function searchIndependentDoctors(params?: {
   q?: string
   specialtyId?: string
   visitType?: 'virtual' | 'home_visit'
+  /** Where they practise. Matches if ANY of their hospitals is there. */
+  state?: string
+  city?: string
 }): Promise<IndependentDoctor[]> {
   if (!API_URL) return []
   try {
@@ -605,6 +700,8 @@ export async function searchIndependentDoctors(params?: {
     if (params?.q) qs.set('q', params.q)
     if (params?.specialtyId) qs.set('specialtyId', params.specialtyId)
     if (params?.visitType) qs.set('visitType', params.visitType)
+    if (params?.state) qs.set('state', params.state)
+    if (params?.city) qs.set('city', params.city)
     const suffix = qs.toString() ? `?${qs.toString()}` : ''
     const res = await fetch(`${API_URL}/api/public/doctors/search${suffix}`)
     if (!res.ok) return []
@@ -712,34 +809,89 @@ export async function createReferral(payload: {
 
 // ── Cancel appointment (with refund policy) ───────────────────────────────────
 
-export async function cancelAppointment(
-  id: string, reason: string, appointmentDatetime: string
-): Promise<{ success: boolean; refundPct: number; error?: string }> {
-  const now        = new Date()
-  const apptTime   = new Date(appointmentDatetime)
-  const hoursUntil = (apptTime.getTime() - now.getTime()) / (1000 * 60 * 60)
-  const refundPct  = hoursUntil > 24 ? 100 : 50
-
-  const { data, error } = await supabase
-    .from('appointments')
-    .update({
-      status:              'cancelled',
-      cancellation_reason: reason,
-      cancelled_at:        now.toISOString(),
-      refund_pct:          refundPct,
+/** What cancelling now would cost, without cancelling. */
+export async function previewCancellation(id: string): Promise<{
+  cancellable: boolean
+  refundPct: number
+  reason: string
+  hoursNotice: number
+  windowHours: number
+} | null> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession()
+    const jwt = session?.access_token
+    if (!jwt) return null
+    const res = await fetch(`${API_URL}/api/appointments/${id}/cancel`, {
+      headers: { Authorization: `Bearer ${jwt}` },
     })
-    .eq('id', id)
-    .select('id')   // detect 0-row updates (RLS silently blocks without error)
+    if (!res.ok) return null
+    return await res.json()
+  } catch {
+    return null
+  }
+}
 
-  if (error) {
-    console.warn('[cancelAppointment] error:', error.message, error.code)
-    return { success: false, refundPct, error: error.message }
+/**
+ * Cancel a booking, and let the server decide the refund.
+ *
+ * This used to be a direct client write that computed `refund_pct` from the
+ * clock on the phone -- 100% with more than a day's notice, 50% otherwise --
+ * and wrote the number into the row itself. Two things make that untenable now:
+ * the number decides a real reversal of a real charge, and it was being decided
+ * by the device asking for the money. Both the window and the refund now happen
+ * in POST /api/appointments/[id]/cancel, against the server's clock.
+ *
+ * The policy also changed with it: a full refund with at least 24 hours'
+ * notice, and nothing inside that window. There is no 50% any more.
+ */
+export async function cancelAppointment(
+  id: string, reason: string, _appointmentDatetime?: string
+): Promise<{ success: boolean; refundPct: number; refunded: boolean; message?: string; error?: string }> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession()
+    const jwt = session?.access_token
+    if (!jwt) return { success: false, refundPct: 0, refunded: false, error: 'Please sign in again' }
+
+    const res = await fetch(`${API_URL}/api/appointments/${id}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({ reason }),
+    })
+    const body = await res.json().catch(() => null)
+    if (!res.ok) {
+      return {
+        success: false, refundPct: 0, refunded: false,
+        error: body?.error ?? 'Could not cancel this booking',
+      }
+    }
+
+    const refund = body?.refund as { status?: string } | undefined
+    return {
+      success: true,
+      refundPct: refund?.status === 'reversing' || refund?.status === 'credited' ? 100 : 0,
+      refunded: !!body?.refunded,
+      // Said in the words that match what actually happened: a card reversal
+      // takes days and a wallet credit is instant, and telling a patient
+      // "refunded" about the first one sends them straight to their banking app
+      // to find nothing there.
+      message:
+        refund?.status === 'reversing'
+          ? 'Your payment is being reversed to the card or account you paid with. Bank refunds usually take 5 to 10 working days.'
+          : refund?.status === 'credited'
+            ? 'The full amount is back in your Queue wallet and can be used now.'
+            : refund?.status === 'not_due'
+              ? 'No refund is due: a booking cancelled less than 24 hours before the appointment is not refundable.'
+              : refund?.status === 'nothing_paid'
+                ? undefined
+                : refund?.status === 'already_refunded'
+                  ? 'This booking was already refunded.'
+                  : refund?.status === 'failed'
+                    ? 'We could not complete the refund automatically. Please contact the hospital.'
+                    : undefined,
+    }
+  } catch {
+    return { success: false, refundPct: 0, refunded: false, error: 'Could not reach Queue. Please try again.' }
   }
-  if (!data || data.length === 0) {
-    console.warn('[cancelAppointment] 0 rows updated — RLS may be blocking UPDATE')
-    return { success: false, refundPct, error: 'Permission denied — appointment could not be updated' }
-  }
-  return { success: true, refundPct }
 }
 
 // ── Doctor consult status (start/end) ─────────────────────────────────────────
@@ -832,15 +984,22 @@ export async function saveConsultVitalsAndNotes(
   return { error: failed?.error ?? 'Please try again' }
 }
 
-// The one place a doctor shares structured documentation with a patient:
-// diagnosis/investigations/treatment after a VIRTUAL consultation, hospital-
-// linked or booked directly -- both go through the same route. All three
-// fields are optional; a doctor can save with only one filled in, or "skip"
-// entirely from the UI by never calling this at all.
+// The one place a doctor shares structured documentation with a patient, for
+// every visit type -- in-person, virtual and home visit, hospital-linked or
+// booked directly, all through the same route.
+//
+// presentingComplaints, diagnosis and treatmentPlan are required: the server
+// rejects the save without them, and "none" is an acceptable value for any of
+// them. The rest are optional. pastHistory/currentMedications are asked for on
+// home visits and virtual consultations, where the doctor has no clinic file
+// to hand -- the route accepts them on any visit type regardless.
 export interface ConsultationPlan {
+  presentingComplaints?: string
   diagnosis?: string
   investigations?: string
   treatmentPlan?: string
+  pastHistory?: string
+  currentMedications?: string
 }
 
 export async function saveConsultationPlan(
@@ -875,6 +1034,9 @@ export interface DoctorAnalyticsStats {
   avgConsultMinutes: number | null
   rating: { avg: number | null; count: number }
   monthly: { month: string; count: number }[]
+  /** Visits per day over the last 14 days of the selected range, zeros
+   *  included. `date` is a local 'YYYY-MM-DD'. */
+  daily: { date: string; count: number }[]
 }
 
 export async function getMyDoctorAnalytics(
@@ -961,10 +1123,64 @@ export async function moveAppointmentQueuePosition(appointmentId: string, newPos
   }
 }
 
+/**
+ * Give a checked-in patient to a doctor.
+ *
+ * The PATCH action behind this has existed and been guarded since
+ * 20260805000001 -- it checks the hospital, the clinic, is_active, the duty
+ * status and which hospital the doctor currently has active -- and until now
+ * the ONLY caller was the web dashboard. The hospital app, which is what a
+ * front desk actually has in its hands, had no way to reach it: a walk-in with
+ * no doctor sat in the "Arrived, no doctor yet" band, was counted in amber on
+ * the stat strip and in the bottom bar, and there was nothing to press. The
+ * 2026-11-30 handoff puts the button on the row, which is what this is for.
+ *
+ * Assignment is only legal at check-in -- the server rejects anything else -- so
+ * callers must not offer it on a booking that has not arrived.
+ */
+export async function assignAppointmentDoctor(appointmentId: string, doctorId: string): Promise<{ error: string | null }> {
+  const headers = await doctorAuthHeader()
+  if (!headers) return { error: 'Not authenticated' }
+  try {
+    const res = await fetch(`${API_URL}/api/appointments/${appointmentId}`, {
+      method: 'PATCH',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'assign_doctor', doctorId }),
+    })
+    const body = await res.json().catch(() => ({}))
+    // The server's own message is passed through rather than flattened: every
+    // rejection here is specific and actionable ("Doctor is on break or off
+    // duty", "not currently active at this hospital"), and a front desk can do
+    // something about each one. "Please try again" would waste that.
+    if (!res.ok) return { error: body?.error ?? 'Could not assign that doctor' }
+    return { error: null }
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : 'Network error' }
+  }
+}
+
 // A patient's own queue-position bounds -- current position and how far later
 // they're allowed to move themselves within their own urgency tier.
 export async function getQueuePositionBounds(appointmentId: string): Promise<
-  { ok: true; currentPosition: number | null; minPosition: number; maxPosition: number; queueTotal: number | null; estimatedWait: number | null; status: string }
+  {
+    ok: true; currentPosition: number | null; minPosition: number | null; maxPosition: number | null
+    queueTotal: number | null; estimatedWait: number | null; status: string
+    /**
+     * No doctor assigned yet -- the normal state at an OPD. currentPosition,
+     * aheadOfYou and nowServing are all null; minPosition/maxPosition are the
+     * range the patient must land in once they are assigned, and estimatedWait
+     * is the average across the doctors who could take them.
+     */
+    unassigned: boolean
+    /** How many doctors that range was worked out from. 0 means no estimate. */
+    doctorsAvailable: number | null
+    /** People genuinely in front of this patient, and how many of those are emergencies. */
+    aheadOfYou: number | null; emergenciesAhead: number | null
+    /** The number the doctor is with right now, or null between patients. */
+    nowServing: number | null
+    /** When the server computed these -- the card marks itself stale past that. */
+    asOf: string | null
+  }
   | { ok: false; error: string }
 > {
   const headers = await doctorAuthHeader()
@@ -974,8 +1190,13 @@ export async function getQueuePositionBounds(appointmentId: string): Promise<
     const body = await res.json().catch(() => ({}))
     if (!res.ok) return { ok: false, error: body?.error ?? 'Failed to load queue position' }
     return {
-      ok: true, currentPosition: body.currentPosition, minPosition: body.minPosition, maxPosition: body.maxPosition,
+      ok: true, currentPosition: body.currentPosition ?? null,
+      minPosition: body.minPosition ?? null, maxPosition: body.maxPosition ?? null,
+      unassigned: body.unassigned === true, doctorsAvailable: body.doctorsAvailable ?? null,
       queueTotal: body.queueTotal ?? null, estimatedWait: body.estimatedWait, status: body.status,
+      aheadOfYou: body.aheadOfYou ?? null, emergenciesAhead: body.emergenciesAhead ?? null,
+      nowServing: body.nowServing ?? null,
+      asOf: body.asOf ?? null,
     }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Network error' }
@@ -1470,6 +1691,29 @@ export async function reviewDirectAppointment(
 // in. Called from 3 screens (StaffAppointmentsScreen, SpecialistQueueScreen's
 // Upcoming tab, and the web dashboard's appointments page) -- shared here so
 // all three hit the exact same contract.
+/**
+ * The receiving doctor's answer to a referral addressed to them by name.
+ *
+ * approve/reject on PATCH /api/appointments/[id] are hospital-staff actions;
+ * the one exception the route makes is a referral that names this doctor and
+ * is still awaiting a decision. Anything else comes back 403, which is the
+ * correct answer rather than something to work around here.
+ */
+export async function decideReferral(
+  appointmentId: string,
+  decision: { action: 'approve' } | { action: 'reject'; note: string },
+): Promise<string | null> {
+  const headers = await authHeader()
+  if (!headers) return 'Not authenticated'
+  const res = await fetch(`${API_URL}/api/appointments/${appointmentId}`, {
+    method: 'PATCH',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(decision),
+  })
+  if (!res.ok) { const body = await res.json().catch(() => ({})); return body?.error ?? 'That did not work' }
+  return null
+}
+
 export async function rescheduleHospitalAppointment(
   appointmentId: string,
   payload: { date: string; startTime: string; reason?: string },

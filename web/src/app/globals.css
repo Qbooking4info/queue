@@ -1,25 +1,62 @@
 @import "tailwindcss";
 
 :root {
-  --background: #F8FAFC;
-  --foreground: #0B1B1E;
-  --accent: #0F766E;
-  --accent-muted: #E6F4F2;
-  --accent-border: rgba(15,118,110,0.30);
+  /* 2026-11-30 handoff. Every value here mirrors themes.clinical in
+     src/contexts/ThemeContext.tsx -- change one and change the other, or plain
+     CSS and the React tree disagree about what colour a card is. */
+  --background: #F2F4F3;
+  --foreground: #141716;
+  --accent: #0E766D;
+  --accent-muted: #E6F3F1;
+  --accent-border: rgba(14,118,109,0.30);
   --card: #FFFFFF;
-  --card-alt: #F8FAFC;
-  --border: #E3ECEB;
-  --border-med: #CFDDDB;
-  --text-sub: #33464A;
-  --text-muted: #4B5B5E;
+  --card-alt: #F2F4F3;
+  --border: rgba(16,24,21,0.11);
+  --border-med: rgba(16,24,21,0.12);
+  --text-sub: #3A4542;
+  --text-muted: #56605D;
+  /* A fourth ink, below --text-muted, for the quietest label on a page.
+     Four dashboard pages were written against a dark-only palette and used
+     #4A6058 here. That literal reads fine on white (6.76:1) and fails badly on
+     the dark card it was actually written for (2.61:1) -- it was never checked
+     against its own theme. Both values below clear 4.5:1 on the card AND on the
+     page ground, which is the pair that matters, since these labels sit on
+     both: light 5.11 / 4.63, dark 5.83 / 6.28. */
+  --text-faint: #66706E;
+  /* Alternating table rows and the faint fill those same pages drew as
+     `bg-white/5`, which on a white page is nothing at all. */
+  --row-alt: rgba(16,24,21,0.05);
+  /* Semantic tones, so a page can say "danger" without naming a colour. These
+     carry the AA-passing values; the literals they replace (#f07070 at 2.89:1 on
+     a white card, Tailwind's text-red-400 #F87171 at 2.77:1) were dark-theme
+     reds nobody had looked at in light mode -- and they carried the error
+     messages, which is the worst place to lose contrast. */
+  --danger: #B42318;
+  --danger-bg: #FDECEA;
+  --danger-border: rgba(180,35,24,0.30);
+  --warning: #8A5300;
+  --warning-bg: #FFF1D6;
+  --warning-border: rgba(138,83,0,0.30);
+  --success: #1B7A4B;
+  --success-bg: #DCF4E6;
+  --success-border: rgba(27,122,75,0.30);
+  --info: #1D4ED8;
+  --info-bg: #DBEAFE;
+  --info-border: rgba(29,78,216,0.30);
+  /* The label that goes ON a filled accent button. It is NOT always white:
+     #2DD4BF with white on it measures 1.70:1, so the dark theme uses the
+     accent's own near-black instead (9.09:1). Anything drawing a solid accent
+     ground must take its text colour from here. */
+  --on-accent: #FFFFFF;
   /* Skeleton shimmer — dark (default) */
   --skeleton-a: rgba(255,255,255,0.05);
   --skeleton-b: rgba(255,255,255,0.10);
   /* Keyboard focus ring. Deliberately NOT --accent: that's forest's #00E87A, and the
      dashboard's default theme is the light one, where a green ring measures 1.64:1
      against a white card -- under WCAG 1.4.11's 3:1 floor for focus indicators.
-     Each theme rings in its own accent instead (clinical 4.33:1, forest 10.93:1). */
-  --focus-ring: #0F766E;
+     Each theme rings in its own accent instead: #0E766D on #FFFFFF measures
+     5.48:1 and #2DD4BF on #111A1E measures 9.48:1, both well clear of 3:1. */
+  --focus-ring: #0E766D;
 }
 
 @media (prefers-color-scheme: light) {
@@ -36,21 +73,72 @@
 :root[data-theme="light"] {
   --skeleton-a: rgba(0,0,0,0.06);
   --skeleton-b: rgba(0,0,0,0.12);
-  --focus-ring: #0F766E;
+  --focus-ring: #0E766D;
+  /* :root above is already the light palette, so most variables need no repeat
+     here. These do: the [data-theme="dark"] block below has the same specificity
+     and comes later in the file, so without re-stating them an explicit Light
+     choice made while data-theme had been "dark" would keep whichever of the two
+     the browser applied last. Everything the dark block overrides and that a
+     light page would get wrong is restated. */
+  --background: #F2F4F3;
+  --foreground: #141716;
+  --accent: #0E766D;
+  --accent-muted: #E6F3F1;
+  --card: #FFFFFF;
+  --card-alt: #F2F4F3;
+  --border: rgba(16,24,21,0.11);
+  --border-med: rgba(16,24,21,0.12);
+  --text-sub: #3A4542;
+  --text-muted: #56605D;
+  --text-faint: #66706E;
+  --row-alt: rgba(16,24,21,0.05);
+  --danger: #B42318;
+  --danger-bg: #FDECEA;
+  --danger-border: rgba(180,35,24,0.30);
+  --warning: #8A5300;
+  --warning-bg: #FFF1D6;
+  --warning-border: rgba(138,83,0,0.30);
+  --success: #1B7A4B;
+  --success-bg: #DCF4E6;
+  --success-border: rgba(27,122,75,0.30);
+  --info: #1D4ED8;
+  --info-bg: #DBEAFE;
+  --info-border: rgba(29,78,216,0.30);
+  /* The label that goes ON a filled accent button. It is NOT always white:
+     #2DD4BF with white on it measures 1.70:1, so the dark theme uses the
+     accent's own near-black instead (9.09:1). Anything drawing a solid accent
+     ground must take its text colour from here. */
+  --on-accent: #FFFFFF;
 }
 
 :root[data-theme="dark"] {
-  --background: #081416;
-  --foreground: #E8F1F0;
+  /* Mirrors themes.forest. */
+  --background: #0B1114;
+  --foreground: #F2F5F4;
   --accent: #2DD4BF;
-  --accent-muted: rgba(45,212,191,0.14);
+  --accent-muted: rgba(45,212,191,0.13);
   --accent-border: rgba(45,212,191,0.30);
-  --card: #0F2326;
-  --card-alt: #132B2E;
-  --border: rgba(232,241,240,0.08);
-  --border-med: rgba(232,241,240,0.12);
-  --text-sub: #B8C7C9;
-  --text-muted: #94A3A6;
+  --card: #111A1E;
+  --card-alt: #162228;
+  --border: rgba(255,255,255,0.10);
+  --border-med: rgba(255,255,255,0.13);
+  --text-sub: #C5CDCA;
+  --text-muted: #A9B3B0;
+  --text-faint: #8A9794;
+  --row-alt: rgba(255,255,255,0.05);
+  --danger: #FFA39A;
+  --danger-bg: rgba(229,73,58,0.16);
+  --danger-border: rgba(229,73,58,0.40);
+  --warning: #F5CB74;
+  --warning-bg: rgba(217,150,20,0.16);
+  --warning-border: rgba(217,150,20,0.40);
+  --success: #7FDDA8;
+  --success-bg: rgba(60,200,120,0.15);
+  --success-border: rgba(60,200,120,0.40);
+  --info: #93C5FD;
+  --info-bg: rgba(96,165,250,0.16);
+  --info-border: rgba(96,165,250,0.40);
+  --on-accent: #04211E;
   --skeleton-a: rgba(255,255,255,0.05);
   --skeleton-b: rgba(255,255,255,0.10);
   --focus-ring: #2DD4BF;

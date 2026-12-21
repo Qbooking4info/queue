@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getHospitalContext } from '@/lib/getHospitalContext'
 import { notifyPatient } from '@/lib/notify-patient'
 import { checkInAppointment } from '@/lib/appointment-checkin'
+import { APPROVABLE_STATUSES, OPEN_APPROVAL } from '@/lib/approval'
 
 // getHospitalContext admits every hospital_admins role, including specialists and
 // ambulance crew; changing appointment state is front-desk / admin work.
@@ -86,8 +87,8 @@ export async function approvePendingApprovalAppointment(appointmentId: string) {
       approval_status: 'approved', status: 'confirmed', updated_at: new Date().toISOString(),
     })
     .eq('id', appointmentId)
-    .eq('approval_status', 'pending_approval')
-    .not('status', 'in', '("cancelled","completed")')
+    .eq('approval_status', OPEN_APPROVAL)
+    .in('status', APPROVABLE_STATUSES)
 
   if (error) throw new Error(error.message)
 
@@ -135,6 +136,8 @@ export async function rejectPendingApprovalAppointment(appointmentId: string) {
       updated_at: new Date().toISOString(),
     })
     .eq('id', appointmentId)
+    .eq('approval_status', OPEN_APPROVAL)
+    .in('status', APPROVABLE_STATUSES)
 
   if (error) throw new Error(error.message)
 

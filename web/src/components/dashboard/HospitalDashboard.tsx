@@ -172,7 +172,7 @@ export function HospitalDashboard() {
             <button key={r.key} type="button" aria-pressed={range === r.key} onClick={() => setRange(r.key)}
               style={{ height: 38, padding: '0 14px', borderRadius: 99, fontFamily: 'inherit', fontSize: 13, fontWeight: 700, cursor: 'pointer',
                 ...(range === r.key
-                  ? { background: C.accent, color: C.id === 'forest' ? '#04201D' : '#FFFFFF', border: `1px solid ${C.accent}` }
+                  ? { background: C.accent, color: 'var(--on-accent)', border: `1px solid ${C.accent}` }
                   : { background: C.card, color: C.textSub, border: `1px solid ${C.border}` }) }}>
               {r.label}
             </button>
@@ -189,7 +189,7 @@ export function HospitalDashboard() {
       </div>
 
       {canManageBedSpace && hospital && (
-        <BedSpaceCard hospitalId={hospital.id} status={hospital.bed_space_status ?? 'unknown'} updatedAt={hospital.bed_space_updated_at ?? null} />
+        <BedSpaceCard hospitalId={hospital.id} status={hospital.bed_space_status ?? 'unknown'} updatedAt={hospital.bed_space_updated_at ?? null} free={hospital.beds_free ?? null} total={hospital.beds_total ?? null} reminderMinutes={hospital.bed_space_reminder_minutes ?? undefined} />
       )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>

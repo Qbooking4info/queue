@@ -23,7 +23,7 @@
       "package": "com.qbooking.mobile",
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
-        "backgroundColor": "#0F766E",
+        "backgroundColor": "#0C5753",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -55,9 +55,10 @@
         "expo-notifications",
         {
           "icon": "./assets/notification-icon.png",
-          "color": "#0F766E",
+          "color": "#0E766D",
           "defaultChannel": "queue-notifications",
-          "androidMode": "default"
+          "androidMode": "default",
+          "sounds": ["./assets/sounds/care_reminder.wav"]
         }
       ],
       [
@@ -95,10 +96,10 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 140,
           "resizeMode": "contain",
-          "backgroundColor": "#F8FAFC",
+          "backgroundColor": "#0E766D",
           "dark": {
             "image": "./assets/splash-icon.png",
-            "backgroundColor": "#081416"
+            "backgroundColor": "#0E766D"
           }
         }
       ],

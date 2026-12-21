@@ -279,7 +279,7 @@ export default function SettingsPage() {
                 </button>
               </div>
               {geoError && (
-                <div style={{ fontSize: 11, color: '#f07070', marginTop: 5 }}>{geoError}</div>
+                <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 5 }}>{geoError}</div>
               )}
             </div>
 
@@ -482,8 +482,8 @@ export default function SettingsPage() {
 
             {/* Save */}
             {saveErr && (
-              <div style={{ background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-                borderRadius: 10, padding: '10px 14px', fontSize: 12, color: '#f07070',
+              <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+                borderRadius: 10, padding: '10px 14px', fontSize: 12, color: 'var(--danger)',
                 display: 'flex', alignItems: 'center', gap: 6 }}>
                 <AlertTriangle size={14} /> {saveErr}
               </div>
@@ -491,7 +491,7 @@ export default function SettingsPage() {
             <button onClick={handleSave} disabled={saving}
               style={{ padding: '13px', borderRadius: 12,
                 background: saved ? C.accentLight : C.accent,
-                color: saved ? C.accent : C.id === 'forest' ? '#061208' : '#fff',
+                color: saved ? C.accent : 'var(--on-accent)',
                 border: saved ? `1px solid ${C.accentBorder}` : 'none',
                 fontSize: 14, fontWeight: 700, cursor: saving ? 'not-allowed' : 'pointer',
                 opacity: saving ? 0.7 : 1 }}>

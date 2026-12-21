@@ -2,6 +2,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireRole } from '@/lib/supabase/auth-server'
 import { Errors } from '@/lib/api-error'
+import { AUTH_CORS_HEADERS, corsOptions } from '@/lib/cors'
 
 // PATCH /api/doctors/[id] -- hospital/clinic staff's ONLY lever over a
 // doctor's account: activate or deactivate them at this hospital.
@@ -12,7 +13,24 @@ import { Errors } from '@/lib/api-error'
 // whitelist of profile fields (and a sibling route reset the doctor's own
 // portal password) -- both removed: a hospital should never be able to
 // rewrite a doctor's profile or take over their login out from under them.
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+// Called cross-origin by the hospital app's Staff & doctors screen. A PATCH
+// carrying Authorization and Content-Type is a non-simple request, so the
+// browser sends a preflight OPTIONS first and refuses the real call unless the
+// Allow-* headers come back -- the tap then fails with a bare "Failed to fetch"
+// before the request reaches this handler, so there is no server log and no
+// clue what went wrong. Every sibling route the apps call (doctors/link,
+// doctors/unassigned) already does this; this one was missed.
+export async function OPTIONS() {
+  return corsOptions()
+}
+
+export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const res = await handlePATCH(req, ctx)
+  for (const [k, v] of Object.entries(AUTH_CORS_HEADERS)) res.headers.set(k, v)
+  return res
+}
+
+async function handlePATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireRole(['hospital_admin', 'clinic_admin'], req)
   if (auth instanceof NextResponse) return auth
   const { caller } = auth

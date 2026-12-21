@@ -173,7 +173,7 @@ export function RequestAmbulanceModal({ C, hospitalId, onClose }: { C: any; hosp
         {coords && <div style={{ fontSize: 12, color: C.textMuted, marginTop: 6 }}>Location found: {coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}</div>}
 
         {error && (
-          <div style={{ marginTop: 14, padding: '8px 12px', borderRadius: 8, background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)', color: '#f07070', fontSize: 12 }}>{error}</div>
+          <div style={{ marginTop: 14, padding: '8px 12px', borderRadius: 8, background: 'var(--danger-bg)', border: '1px solid var(--danger-border)', color: 'var(--danger)', fontSize: 12 }}>{error}</div>
         )}
 
         <div style={{ display: 'flex', gap: 8, marginTop: 20, justifyContent: 'flex-end' }}>

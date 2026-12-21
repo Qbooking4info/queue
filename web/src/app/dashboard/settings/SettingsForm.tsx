@@ -14,10 +14,11 @@ interface Hospital {
   emergency_hours: boolean | null
 }
 
-// Never called useTheme() -- every color was either a static Tailwind class or a
-// literal hex that happened to equal forest's values exactly (#111915/#7A9089/
-// #0A0F0D/#4A6058 are forest.card/textSub/bg/textMuted verbatim), so this always
-// rendered dark regardless of the clinical/forest toggle. Input focus rings are left
+// Never called useTheme() -- every colour was either a static Tailwind class or
+// a literal hex that happened to equal forest's values exactly
+// (#111915/#7A9089/#0A0F0D/#4A6058 are forest.card/textSub/bg/textMuted
+// verbatim), so this always rendered dark regardless of the clinical/forest
+// toggle. Those four now read --card/--text-muted/--background/--text-faint. Input focus rings are left
 // as the static Tailwind green -- a transient, interaction-only accent, not an
 // always-visible mismatch, and not worth per-input focus-state tracking to theme.
 export function SettingsForm({ hospital, hours }: { hospital: Hospital; hours: Hour[] }) {
@@ -60,7 +61,7 @@ export function SettingsForm({ hospital, hours }: { hospital: Hospital; hours: H
     })
   }
 
-  const inputClass = "w-full rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-green-500/50"
+  const inputClass = "w-full rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[var(--success-border)]"
   const inputStyle = { background: C.bg, border: `1px solid ${C.borderMed}`, color: C.text }
 
   return (
@@ -137,12 +138,12 @@ export function SettingsForm({ hospital, hours }: { hospital: Hospital; hours: H
                   <>
                     <input type="time" value={s.open}
                       onChange={e => setHourState(prev => ({ ...prev, [i]: { ...prev[i], open: e.target.value } }))}
-                      className="rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-green-500/50"
+                      className="rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-[var(--success-border)]"
                       style={inputStyle} />
                     <span className="text-xs" style={{ color: C.textMuted }}>–</span>
                     <input type="time" value={s.close}
                       onChange={e => setHourState(prev => ({ ...prev, [i]: { ...prev[i], close: e.target.value } }))}
-                      className="rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-green-500/50"
+                      className="rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-[var(--success-border)]"
                       style={inputStyle} />
                   </>
                 )}

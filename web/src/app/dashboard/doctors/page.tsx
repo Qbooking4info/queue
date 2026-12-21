@@ -73,7 +73,7 @@ export default function DoctorsPage() {
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" onClick={() => setLinking(true)}
               style={{ height: 44, padding: '0 18px', borderRadius: 13, border: 'none', background: C.accent,
-                color: C.id === 'forest' ? '#04201D' : '#FFFFFF', fontFamily: 'inherit', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
+                color: 'var(--on-accent)', fontFamily: 'inherit', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
               + Add doctor by ID
             </button>
           </div>

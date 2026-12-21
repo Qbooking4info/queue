@@ -42,6 +42,10 @@ export async function shareReceipt(input: {
   const consult = Math.max(0, Number(p.amount) - fee)
   const paidAt = p.paid_at ? new Date(p.paid_at).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) : '—'
   const ref = p.paystack_ref ?? '—'
+  // A test-mode payment settled with no processor (web/src/lib/payments-test-mode.ts).
+  // Saying "Paid with Card via Paystack" on one would be a receipt for a charge
+  // that never happened — the kind of document someone files with an HMO.
+  const simulated = (p.paystack_ref ?? '').startsWith('TESTPAY-')
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>
     body{font-family:-apple-system,Roboto,Helvetica,Arial,sans-serif;color:#0B1B1E;padding:36px;}
     .brand{display:flex;align-items:center;gap:12px;margin-bottom:6px}
@@ -60,14 +64,14 @@ export async function shareReceipt(input: {
     <p class="tag">Better Access. Healthier Tomorrow.</p>
     <h1>Payment receipt</h1>
     <div class="muted">Reference ${esc(ref)}</div>
-    <div class="paid">✓ PAID</div>
+    <div class="paid">${simulated ? '✓ PAID (TEST)' : '✓ PAID'}</div>
     <div class="grid">
       <div><span>Patient</span>${esc(input.patientName)}${input.patientCode ? ` · ${esc(input.patientCode)}` : ''}</div>
       <div><span>Paid on</span>${esc(paidAt)}</div>
       <div><span>Doctor</span>${esc(input.doctorName ?? 'To be assigned')}</div>
       <div><span>Hospital</span>${esc(input.hospitalName ?? '—')}</div>
       <div><span>Visit</span>${esc(input.visitDate)}${input.visitTime ? ' · ' + esc(input.visitTime.slice(0, 5)) : ''}${input.visitType ? ' · ' + esc(input.visitType === 'virtual' ? 'Video' : 'In person') : ''}</div>
-      <div><span>Paid with</span>${esc(p.method ?? 'Card')} via Paystack</div>
+      <div><span>Paid with</span>${simulated ? 'Test payment — no money was transferred' : `${esc(p.method ?? 'Card')} via Paystack`}</div>
     </div>
     <table>
       <tr><td>Consultation</td><td class="r">${naira(consult)}</td></tr>

@@ -89,6 +89,9 @@ export interface CrewProfile {
 export interface SignUpExtra {
   referralCode?: string; acceptedTermsAt?: string
   title?: string; gender?: string; country?: string; state?: string
+  // The three parts behind `fullName`, collected by <NameFields>. Optional
+  // because full_name remains the one required name -- see 20261218000001.
+  name?: { first: string; middle: string; last: string }
 }
 
 interface AuthState {
@@ -371,6 +374,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'INITIAL_SESSION' && initialLoadDone.current) return
+      // A sign-in that is still being vetted must not publish its session.
+      //
+      // signInWithPassword stores the session before doSignIn has decided whether
+      // this account belongs on this app's surface, and publishing it here made
+      // every app render its signed-in branch for an instant. The login screen
+      // unmounted with it, doSignIn then rejected the account and signed it back
+      // out, and a FRESH login screen mounted -- so setError() landed on a screen
+      // that no longer existed and the reason was never shown. From the outside
+      // that is a login that flashes something and silently returns to the login
+      // page, which is exactly what it looked like on a phone.
+      //
+      // doSignIn publishes the session itself once the account is allowed.
+      if (session && signInInFlight.current) return
       setSession(session)
       if (session) { if (!signInInFlight.current) fetchProfile(session.user.id) }
       else { setUser(null); setDoctorProfile(null); setStaffProfile(null); setCrewProfile(null); setProviderAdminProfile(null) }
@@ -429,6 +445,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return WRONG_APP[kind]
     }
 
+    // Vetted: publish it now. The listener deliberately skipped this one while
+    // the surface check was running, so nothing else will.
+    if (data.session) setSession(data.session)
+
     // Resume the relevant onboarding rather than dropping them on a dashboard that has
     // no hospital/doctor/provider row behind it yet.
     if (surface === 'hospital' && resumingHospital)           setPendingHospitalOnboarding(true)
@@ -448,6 +468,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Same place for the referral code and when the terms were accepted.
       options: { data: {
         full_name: fullName,
+        ...(extra?.name ? {
+          first_name:  extra.name.first.trim(),
+          middle_name: extra.name.middle.trim(),
+          last_name:   extra.name.last.trim(),
+        } : {}),
         ...(registeredVia ? { registered_via: registeredVia } : {}),
         ...(extra?.referralCode ? { referral_code: extra.referralCode } : {}),
         ...(extra?.acceptedTermsAt ? { accepted_terms_at: extra.acceptedTermsAt } : {}),
@@ -466,6 +491,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         auth_id:   data.user.id,
         email,
         full_name: fullName,
+        // Structured name alongside the composed one. Empty middle name goes in
+        // as NULL, not '': the column's CHECK requires at least one character.
+        ...(extra?.name ? {
+          first_name:  extra.name.first.trim()  || null,
+          middle_name: extra.name.middle.trim() || null,
+          last_name:   extra.name.last.trim()   || null,
+        } : {}),
         phone,
         // Doctors sign up without a date of birth; '' is not a valid date literal, so
         // an empty value has to go in as NULL rather than being passed straight through.

@@ -138,7 +138,7 @@ export function AmbulancesList({ requests, hospitalId, canManageFleet }: {
           {/* Alerts first: dispatcher_alerts records every request that found no
               ambulance, and until now nothing surfaced it. */}
 <button onClick={() => setRequesting(true)}
-            style={{ padding: '10px 16px', background: C.accent, border: `1px solid ${C.accent}`, fontSize: 13, fontWeight: 700, borderRadius: 12, color: '#FFFFFF', cursor: 'pointer' }}>
+            style={{ padding: '10px 16px', background: C.accent, border: `1px solid ${C.accent}`, fontSize: 13, fontWeight: 700, borderRadius: 12, color: 'var(--on-accent)', cursor: 'pointer' }}>
             Request ambulance
           </button>
                     <Link href="/dashboard/ambulances/alerts"

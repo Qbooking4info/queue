@@ -136,7 +136,7 @@ export function TopBar({ onMenuToggle }: TopBarProps) {
         {canWalkIn && (
           <button type="button" onClick={() => router.push('/dashboard/appointments?walkin=1')} aria-label="New walk-in"
             style={{ height: 44, padding: '0 18px', borderRadius: 13, border: 'none', background: C.accent,
-              color: C.id === 'forest' ? '#04201D' : '#FFFFFF', fontFamily: 'inherit', fontSize: 14, fontWeight: 700,
+              color: 'var(--on-accent)', fontFamily: 'inherit', fontSize: 14, fontWeight: 700,
               cursor: 'pointer', flexShrink: 0 }}>
             +<span className="q-walkin-label"> Walk in</span>
           </button>

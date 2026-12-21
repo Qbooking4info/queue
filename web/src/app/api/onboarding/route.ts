@@ -37,6 +37,7 @@ async function handlePOST(req: NextRequest) {
     const body = await req.json()
     const {
       name, type, ownership, description,
+      ownerName, ownerPhone, ownerEmail,
       registrationNumber, mdcnNumber,
       address, city, state, phone, email, whatsapp, latitude, longitude,
       clinicModel, clinics,
@@ -55,6 +56,11 @@ async function handlePOST(req: NextRequest) {
           title: user.user_metadata?.title ?? null, gender: user.user_metadata?.gender ?? null,
           date_of_birth: user.user_metadata?.date_of_birth || null,
           country: user.user_metadata?.country ?? null, state: user.user_metadata?.state ?? null,
+          // The three name parts the app collected at sign-up (20261218000001).
+          // Trimmed to NULL when absent: the column CHECK wants at least one char.
+          first_name:  (user.user_metadata?.first_name  as string | undefined)?.trim() || null,
+          middle_name: (user.user_metadata?.middle_name as string | undefined)?.trim() || null,
+          last_name:   (user.user_metadata?.last_name   as string | undefined)?.trim() || null,
         } as never)
         .select('id').single()
       if (pErr) return Errors.internal(pErr.message)
@@ -113,14 +119,34 @@ async function handlePOST(req: NextRequest) {
     // Postgres error. Coerce instead, so an older mobile build that still sends
     // 'General' registers as a hospital rather than failing at the last step.
     const VALID_TYPES = ['hospital','clinic','specialist_center','diagnostic','teaching','maternity']
-    const VALID_OWNERSHIP = ['private','federal','state','mission','ngo']
+    // Mirrors packages/shared/lib/hospitalOwnership.ts and the
+    // hospitals_ownership_check constraint (20261219000001). 'company' and
+    // 'school' cover the employer-run and institution-run clinics that used to
+    // be mis-recorded as 'private'.
+    const VALID_OWNERSHIP = ['private','company','school','federal','state','lga','military','mission','ngo']
     const resolvedType = VALID_TYPES.includes(type) ? type : 'hospital'
     const resolvedOwnership = VALID_OWNERSHIP.includes(ownership) ? ownership : null
+
+    // The proprietor is optional everywhere and meaningless for a government
+    // facility, so it is dropped rather than stored for those categories --
+    // otherwise a mis-tap on the register screen leaves a stray name on a state
+    // hospital's record with nothing to explain it.
+    const ownerAllowed = ['private','company','school','mission','ngo'].includes(resolvedOwnership ?? '')
+    const text = (v: unknown, max: number) =>
+      typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null
+    const resolvedOwner = ownerAllowed
+      ? {
+          owner_name:  text(ownerName, 120),
+          owner_phone: text(ownerPhone, 32),
+          owner_email: text(ownerEmail, 160)?.toLowerCase() ?? null,
+        }
+      : { owner_name: null, owner_phone: null, owner_email: null }
 
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') + '-' + Date.now().toString(36)
 
     const { data: hospital, error: hErr } = await db.from('hospitals').insert({
       name, slug, type: resolvedType, ownership: resolvedOwnership,
+      ...resolvedOwner,
       description: description || null,
       address, city, state,
       // Captured at onboarding because everything location-aware depends on it:

@@ -146,7 +146,7 @@ export default function MessagesPage() {
                         {c.other ? `${ROLE_LABEL[c.other.role]} · ` : ''}{c.last_body ?? 'No messages yet'}
                       </span>
                       {c.unread > 0 && <span aria-label={`${c.unread} unread`} style={{ minWidth: 20, height: 20, padding: '0 6px', borderRadius: 99, background: C.accent,
-                        color: C.id === 'forest' ? '#04201D' : '#FFFFFF', fontSize: 11, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{c.unread}</span>}
+                        color: 'var(--on-accent)', fontSize: 11, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{c.unread}</span>}
                     </span>
                   </span>
                 </button>
@@ -177,7 +177,7 @@ export default function MessagesPage() {
                   return (
                     <div key={m.id} style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '78%' }}>
                       <div style={{ padding: '9px 12px', borderRadius: 14, fontSize: 14, lineHeight: 1.45, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                        background: mine ? C.accent : C.bgAlt, color: mine ? (C.id === 'forest' ? '#04201D' : '#FFFFFF') : C.text,
+                        background: mine ? C.accent : C.bgAlt, color: mine ? 'var(--on-accent)' : C.text,
                         borderBottomRightRadius: mine ? 4 : 14, borderBottomLeftRadius: mine ? 14 : 4 }}>
                         {m.body}
                       </div>

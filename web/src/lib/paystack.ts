@@ -62,6 +62,8 @@ export interface InitializeResult {
  * hospital's share directly to them; `transaction_charge` is Queue's cut in
  * kobo, taken off the top before the subaccount is paid.
  */
+export type PaystackChannel = 'card' | 'bank' | 'bank_transfer' | 'ussd' | 'qr' | 'mobile_money'
+
 export async function initializeTransaction(args: {
   email: string
   amountKobo: number
@@ -70,6 +72,16 @@ export async function initializeTransaction(args: {
   platformFeeKobo?: number
   callbackUrl?: string
   metadata?: Record<string, unknown>
+  /**
+   * Which rails the checkout page offers. Omitted, Paystack shows every
+   * channel enabled on the account -- which is the right default. Passing the
+   * one the patient already chose in the app means they land on that tab
+   * instead of picking twice, and it is passed as a one-element list rather
+   * than a restriction of what they may do: Paystack still lets them switch,
+   * and a channel the account has not enabled would otherwise leave them on a
+   * checkout page with no way to pay.
+   */
+  channels?: PaystackChannel[]
 }): Promise<InitializeResult> {
   const payload: Record<string, unknown> = {
     email: args.email,
@@ -79,6 +91,7 @@ export async function initializeTransaction(args: {
     metadata: args.metadata ?? {},
   }
   if (args.callbackUrl) payload.callback_url = args.callbackUrl
+  if (args.channels?.length) payload.channels = args.channels
   if (args.subaccount) {
     payload.subaccount = args.subaccount
     // Who absorbs Paystack's cut.
@@ -118,6 +131,39 @@ export async function verifyTransaction(reference: string): Promise<VerifyResult
  * Must be given the RAW request body — re-serialising parsed JSON changes the
  * bytes and the signature will never match.
  */
+export interface RefundResult {
+  id: number
+  status: string            // 'pending' | 'processing' | 'processed' | 'failed'
+  transaction: { reference: string } | null
+  amount: number            // kobo actually being refunded
+}
+
+/**
+ * Reverse a charge to where it came from.
+ *
+ * Paystack sends the money back along the rail that paid: card to card,
+ * transfer to the funding account. It does NOT settle instantly -- the refund
+ * is created `pending`/`processing` and takes several working days to appear on
+ * the payer's statement, so anything telling the patient "refunded" has to say
+ * that, or the first thing they do is check their balance and conclude nothing
+ * happened.
+ *
+ * `amountKobo` may be a partial amount; omitted, Paystack refunds the whole
+ * transaction. There is no reversing a refund, so every caller here goes
+ * through lib/refunds.ts, which decides eligibility in one place and guards on
+ * the payment row's own status so a retry cannot pay twice.
+ */
+export async function refundTransaction(args: {
+  reference: string
+  amountKobo?: number
+  reason?: string
+}): Promise<RefundResult> {
+  const payload: Record<string, unknown> = { transaction: args.reference }
+  if (args.amountKobo != null) payload.amount = args.amountKobo
+  if (args.reason) payload.merchant_note = args.reason
+  return call<RefundResult>('/refund', { method: 'POST', body: JSON.stringify(payload) })
+}
+
 export function verifyWebhookSignature(rawBody: string, signature: string | null): boolean {
   if (!signature) return false
   const expected = createHmac('sha512', secret()).update(rawBody).digest('hex')

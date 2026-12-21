@@ -40,12 +40,21 @@ const TYPE_ICON: Record<string, IconName> = {
 // Colour says who runs it. Kept distinct in hue, not just lightness, so they
 // are still separable in dark mode and for a colour-blind viewer -- the icon
 // shape carries the meaning regardless, colour only reinforces it.
+// Mirrors packages/shared/lib/hospitalOwnership.ts. The three government tiers
+// share a blue family on purpose -- a patient cares that a place is government
+// before caring which tier -- while the two restricted-access categories
+// (company, school) get their own hues, because walking in off the street is
+// exactly what you cannot do at either.
 const OWNERSHIP_COLOR: Record<string, string> = {
-  private: '#0F766E', // teal — the default commercial case
-  federal: '#1D4ED8', // blue
-  state:   '#7C3AED', // violet
-  mission: '#B45309', // amber
-  ngo:     '#15803D', // green
+  private:  '#0F766E', // teal — the default commercial case
+  company:  '#9333EA', // purple — staff only
+  school:   '#C2410C', // burnt orange — students and staff only
+  federal:  '#1D4ED8', // blue
+  state:    '#7C3AED', // violet
+  lga:      '#2563EB', // lighter blue, same family as federal
+  military: '#334155', // slate
+  mission:  '#B45309', // amber
+  ngo:      '#15803D', // green
 }
 
 function hospitalIcon(k: HospitalKind): IconName {

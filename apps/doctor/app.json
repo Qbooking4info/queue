@@ -22,7 +22,7 @@
     "android": {
       "package": "com.qbooking.doctor",
       "adaptiveIcon": {
-        "backgroundColor": "#0F766E",
+        "backgroundColor": "#03254C",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -55,7 +55,7 @@
         "expo-notifications",
         {
           "icon": "./assets/notification-icon.png",
-          "color": "#0F766E",
+          "color": "#03254C",
           "defaultChannel": "queue-notifications",
           "androidMode": "default"
         }
@@ -95,10 +95,10 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 140,
           "resizeMode": "contain",
-          "backgroundColor": "#F8FAFC",
+          "backgroundColor": "#03254C",
           "dark": {
             "image": "./assets/splash-icon.png",
-            "backgroundColor": "#081416"
+            "backgroundColor": "#03254C"
           }
         }
       ],

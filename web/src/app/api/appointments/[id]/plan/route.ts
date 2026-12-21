@@ -6,14 +6,23 @@ import { notifyPatient } from '@/lib/notify-patient'
 import { AUTH_CORS_HEADERS, corsOptions } from '@/lib/cors'
 
 /**
- * POST /api/appointments/[id]/plan  { diagnosis?, investigations?, treatmentPlan? }
+ * POST /api/appointments/[id]/plan
+ *   { presentingComplaints, diagnosis, treatmentPlan,
+ *     investigations?, pastHistory?, currentMedications? }
  *
- * The one place a doctor can share structured clinical documentation with a
- * patient in-app: diagnosis, investigations, and treatment, after a VIRTUAL
- * consultation. Applies identically whether the appointment was hospital-linked
- * or booked directly with an independent doctor -- same three fields, same
- * route, both cases. In-person and home-visit visits keep using the existing
- * free-text diagnosis/doctor_notes fields untouched.
+ * The one place a doctor records structured clinical documentation against an
+ * appointment, for EVERY visit type -- in-person, virtual and home visit.
+ *
+ * This used to refuse anything but a virtual consultation, which pushed a
+ * doctor finishing a physical visit back to the free-text doctor_notes field.
+ * The restriction was in this route only; the columns were always there.
+ *
+ * Which fields are offered differs by visit type (the form decides: a home
+ * visit and a virtual consult ask for history and current medications, since
+ * the doctor has no clinic file in front of them). What is REQUIRED does not:
+ * complaints, diagnosis and plan, on every visit type. Everything else is
+ * optional, and "none" is a legitimate answer to any of them -- hence the
+ * emptiness check below is on the string being blank, not on clinical content.
  *
  * Uses getServerUser (not requireRole) and the exact dual-path doctor-identity
  * check from POST /api/virtual/end -- a direct booking's doctor has no
@@ -34,10 +43,20 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 }
 
 interface PlanBody {
+  presentingComplaints?: string | null
   diagnosis?: string | null
   investigations?: string | null
   treatmentPlan?: string | null
+  pastHistory?: string | null
+  currentMedications?: string | null
 }
+
+/** The three a consultation is not a record without. */
+const REQUIRED: { key: keyof PlanBody; label: string }[] = [
+  { key: 'presentingComplaints', label: 'Presenting complaints' },
+  { key: 'diagnosis', label: 'Diagnosis' },
+  { key: 'treatmentPlan', label: 'Plan' },
+]
 
 async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const user = await getServerUser(req)
@@ -52,10 +71,6 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     .eq('id', id)
     .single()
   if (!appt) return Errors.notFound('Appointment')
-
-  if (appt.type !== 'virtual') {
-    return Errors.validation('Consultation plans are only available for virtual consultations')
-  }
 
   // Verify caller is the treating doctor. Direct (hospital-less) bookings have
   // no `doctors` row -- doctor_user_id points straight at users.id instead.
@@ -81,10 +96,21 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
   const body = (await req.json().catch(() => null)) as PlanBody | null
   if (!body) return Errors.validation('Request body is required')
 
+  const missing = REQUIRED.filter(f => !(body[f.key] ?? '').toString().trim()).map(f => f.label)
+  if (missing.length) {
+    return Errors.validation(
+      `${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} required. Enter "none" if there is nothing to record.`,
+    )
+  }
+
   const update: Record<string, unknown> = { updated_at: new Date().toISOString() }
-  if ('diagnosis' in body) update.diagnosis = body.diagnosis?.trim() || null
-  if ('investigations' in body) update.investigations = body.investigations?.trim() || null
-  if ('treatmentPlan' in body) update.treatment_plan = body.treatmentPlan?.trim() || null
+  const text = (v: string | null | undefined) => v?.trim() || null
+  if ('presentingComplaints' in body) update.presenting_complaints = text(body.presentingComplaints)
+  if ('diagnosis' in body) update.diagnosis = text(body.diagnosis)
+  if ('investigations' in body) update.investigations = text(body.investigations)
+  if ('treatmentPlan' in body) update.treatment_plan = text(body.treatmentPlan)
+  if ('pastHistory' in body) update.past_history = text(body.pastHistory)
+  if ('currentMedications' in body) update.current_medications = text(body.currentMedications)
 
   const { error } = await db.from('appointments').update(update as never).eq('id', id)
   if (error) return Errors.internal(error.message)

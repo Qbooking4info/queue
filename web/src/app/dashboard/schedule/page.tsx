@@ -194,7 +194,7 @@ function ScheduleContent() {
             </select>
           )}
           <DateFilter value={range} onChange={(key, b) => { setRange(key); setBounds(b) }} />
-          <button onClick={load} style={{ background: C.accent, color: C.id === 'forest' ? '#061208' : '#fff',
+          <button onClick={load} style={{ background: C.accent, color: 'var(--on-accent)',
             border: 'none', borderRadius: 10, padding: '9px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer',
             display: 'flex', alignItems: 'center', gap: 6 }}>
             <RefreshCw size={13} /> Refresh

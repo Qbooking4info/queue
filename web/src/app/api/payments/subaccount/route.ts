@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { requireRole, type CallerInfo } from '@/lib/supabase/auth-server'
 import { Errors } from '@/lib/api-error'
 import { paystackConfigured, listBanks, resolveAccount, createSubaccount } from '@/lib/paystack'
+import { AUTH_CORS_HEADERS, corsOptions } from '@/lib/cors'
 
 /**
  * Hospital payout setup.
@@ -20,7 +21,33 @@ import { paystackConfigured, listBanks, resolveAccount, createSubaccount } from 
  * would detect it — Paystack pays whoever the number belongs to.
  */
 
+// Called cross-origin by the Expo apps, which authenticate with a Bearer token.
+// An Authorization header is not CORS-safelisted, so even a GET is preflighted,
+// and a preflight answered without the Allow-* headers kills the real request
+// before it is sent -- the app sees a bare "Failed to fetch" with no status and
+// the server logs nothing. Same pattern as /api/ambulances.
+export async function OPTIONS() {
+  return corsOptions()
+}
+
+function withCors(res: NextResponse) {
+  for (const [k, v] of Object.entries(AUTH_CORS_HEADERS)) res.headers.set(k, v)
+  return res
+}
+
 export async function GET(req: NextRequest) {
+  return withCors(await handleGET(req))
+}
+
+export async function POST(req: NextRequest) {
+  return withCors(await handlePOST(req))
+}
+
+export async function DELETE(req: NextRequest) {
+  return withCors(await handleDELETE(req))
+}
+
+async function handleGET(req: NextRequest) {
   const auth = await requireRole(['super_admin', 'hospital_admin'], req)
   if (auth instanceof NextResponse) return auth
   if (!paystackConfigured()) {
@@ -57,7 +84,7 @@ export async function GET(req: NextRequest) {
   return Errors.validation('Pass ?banks=1 or ?accountNumber=&bankCode=')
 }
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const auth = await requireRole(['super_admin', 'hospital_admin'], req)
   if (auth instanceof NextResponse) return auth
   const { caller } = auth
@@ -124,7 +151,7 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   const auth = await requireRole(['super_admin', 'hospital_admin'], req)
   if (auth instanceof NextResponse) return auth
   const { caller } = auth

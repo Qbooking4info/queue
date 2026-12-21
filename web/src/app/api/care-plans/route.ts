@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { AUTH_CORS_HEADERS, corsOptions } from '@/lib/cors'
 import { requireRole } from '@/lib/supabase/auth-server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { Errors } from '@/lib/api-error'
@@ -22,7 +23,31 @@ type PlanRow = {
   tasks: PlanTask[] | null
 }
 
+// Called cross-origin by the Expo apps. Every request they send carries an
+// Authorization header, which is not CORS-safelisted, so even a GET triggers a
+// preflight OPTIONS -- and a preflight that comes back without the Allow-*
+// headers fails the real request before it is ever sent. The app sees a bare
+// "Failed to fetch" with no status and no server log, which is indistinguishable
+// from the network being down.
+export async function OPTIONS() {
+  return corsOptions()
+}
+
+function withCors(res: NextResponse) {
+  for (const [k, v] of Object.entries(AUTH_CORS_HEADERS)) res.headers.set(k, v)
+  return res
+}
+
 export async function GET(req: NextRequest) {
+  return withCors(await handleGET(req))
+}
+
+export async function POST(req: NextRequest) {
+  return withCors(await handlePOST(req))
+}
+
+
+async function handleGET(req: NextRequest) {
   const auth = await requireRole([...STAFF], req)
   if (auth instanceof NextResponse) return auth
   const { caller } = auth
@@ -64,7 +89,7 @@ export async function GET(req: NextRequest) {
 const CADENCES: Cadence[] = ['daily', 'weekly', 'monthly', 'once']
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   // Care plans are written in the consultation now, so the author is the
   // treating doctor. Hospital staff keep POST access for the plans already in
   // flight, but the hospital apps no longer offer it.

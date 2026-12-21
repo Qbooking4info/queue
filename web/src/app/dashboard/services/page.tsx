@@ -80,8 +80,8 @@ function ServiceModal({
         </div>
 
         {error && (
-          <div style={{ background: 'rgba(220,60,60,0.1)', border: '1px solid rgba(220,60,60,0.3)',
-            borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#f07070', marginBottom: 14 }}>
+          <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger-border)',
+            borderRadius: 8, padding: '8px 12px', fontSize: 12, color: 'var(--danger)', marginBottom: 14 }}>
             {error}
           </div>
         )}
@@ -211,7 +211,7 @@ function AddSpecialtyModal({
 
         {successMsg && (
           <div style={{ background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.3)',
-            borderRadius: 8, padding: '8px 12px', fontSize: 13, color: '#4ade80', marginBottom: 12,
+            borderRadius: 8, padding: '8px 12px', fontSize: 13, color: 'var(--success)', marginBottom: 12,
             display: 'flex', alignItems: 'center', gap: 6 }}>
             <Check size={14} /> {successMsg}
           </div>
@@ -345,7 +345,7 @@ export default function ServicesPage() {
         </div>
         <button
           onClick={() => tab === 'services' ? setShowAddService(true) : setShowAddSpecialty(true)}
-          style={{ background: C.accent, color: C.id === 'forest' ? '#04201D' : '#fff', border: 'none', borderRadius: 13,
+          style={{ background: C.accent, color: 'var(--on-accent)', border: 'none', borderRadius: 13,
             height: 44, padding: '0 18px', fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
           {tab === 'services' ? '+ Add Service' : '+ Add Specialty'}
         </button>
@@ -465,7 +465,7 @@ export default function ServicesPage() {
                       <button onClick={() => setDeleteConfirm(s)}
                         style={{ padding: '7px 12px', borderRadius: 8,
                           border: '1px solid rgba(220,60,60,0.25)', background: 'rgba(220,60,60,0.06)',
-                          color: '#f07070', fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+                          color: 'var(--danger)', fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
                         Delete
                       </button>
                     </div>
@@ -514,7 +514,7 @@ export default function ServicesPage() {
                     disabled={deletingSpec === s.id}
                     style={{ padding: '5px 12px', borderRadius: 8, cursor: 'pointer',
                       border: '1px solid rgba(220,60,60,0.25)', background: 'rgba(220,60,60,0.06)',
-                      color: '#f07070', fontSize: 11, fontWeight: 600, fontFamily: 'inherit',
+                      color: 'var(--danger)', fontSize: 11, fontWeight: 600, fontFamily: 'inherit',
                       opacity: deletingSpec === s.id ? 0.5 : 1 }}>
                     {deletingSpec === s.id ? '…' : 'Remove'}
                   </button>
